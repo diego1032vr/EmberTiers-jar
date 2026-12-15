@@ -1,0 +1,22 @@
+# Where the plugin reads tiers from (your EmberTiers website).
+api-url: "https://embertiers.1032vr.workers.dev/api/players"
+
+# How often to refresh, in seconds.
+refresh-seconds: 60
+
+# Which tier is shown next to names: "best" (highest tier overall)
+# or one gamemode, for example "Sword".
+show-mode: "best"
+
+# Players with no tier yet. Leave empty to show nothing.
+unranked-prefix: ""
+
+# Show the tier before the name in chat and in the tab list.
+chat-prefix: true
+tab-prefix: true
+
+# Format of the prefix. %tier% = for example HT3, %mode% = gamemode.
+prefix-format: "&8[%color%%tier%&8] &r"
+
+# Message when a ranked player joins. Set to "" to keep the normal one.
+join-message: "&e%player% &7joined &8(%color%%mode% %tier%&8)"

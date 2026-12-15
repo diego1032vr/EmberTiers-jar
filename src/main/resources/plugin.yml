@@ -1,0 +1,14 @@
+name: EmberTiers
+version: 1.0.0
+main: com.embertiers.EmberTiers
+api-version: "1.21"
+description: Shows EmberTiers PvP tiers in game
+softdepend: [PlaceholderAPI]
+commands:
+  tier:
+    description: Show a player's tiers
+    usage: /tier <player>
+permissions:
+  embertiers.reload:
+    description: Reload tiers from the website
+    default: op

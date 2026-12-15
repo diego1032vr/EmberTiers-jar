@@ -1,0 +1,202 @@
+package com.embertiers;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.plugin.java.JavaPlugin;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+
+public class EmberTiers extends JavaPlugin implements Listener, CommandExecutor {
+
+    // must match POINTS in tier_bot.py
+    private static final Map<String, Double> POINTS = new HashMap<>();
+    static {
+        String[] names = {"HT1", "MT1", "LT1", "HT2", "MT2", "LT2", "HT3", "MT3", "LT3",
+                          "HT4", "MT4", "LT4", "HT5", "MT5", "LT5"};
+        double[] pts = {60, 52, 45, 30, 25, 20, 10, 8, 6, 4, 3.5, 3, 2, 1.5, 1};
+        for (int i = 0; i < names.length; i++) POINTS.put(names[i], pts[i]);
+    }
+
+    /** One ranked player as read from the website. */
+    static final class Entry {
+        String ign;
+        String region;
+        Map<String, String> tiers = new LinkedHashMap<>();
+    }
+
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+    private volatile Map<String, Entry> players = new HashMap<>();
+
+    @Override
+    public void onEnable() {
+        saveDefaultConfig();
+        getServer().getPluginManager().registerEvents(this, this);
+        if (getCommand("tier") != null) getCommand("tier").setExecutor(this);
+
+        long period = Math.max(10, getConfig().getLong("refresh-seconds", 60)) * 20L;
+        Bukkit.getScheduler().runTaskTimerAsynchronously(this, this::fetch, 20L, period);
+
+        if (getServer().getPluginManager().getPlugin("PlaceholderAPI") != null) {
+            new EmberExpansion(this).register();
+            getLogger().info("PlaceholderAPI found, placeholders are on.");
+        }
+    }
+
+    // ---------------- data ----------------
+    private void fetch() {
+        try {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(getConfig().getString("api-url", "")))
+                    .timeout(Duration.ofSeconds(15)).GET().build();
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                getLogger().warning("Website answered " + response.statusCode() + ", keeping old tiers.");
+                return;
+            }
+            Map<String, Entry> fresh = new HashMap<>();
+            for (JsonElement element : JsonParser.parseString(response.body()).getAsJsonArray()) {
+                JsonObject object = element.getAsJsonObject();
+                Entry entry = new Entry();
+                entry.ign = object.get("ign").getAsString();
+                entry.region = object.has("region") ? object.get("region").getAsString() : "?";
+                if (object.has("tiers")) {
+                    for (Map.Entry<String, JsonElement> tier : object.getAsJsonObject("tiers").entrySet()) {
+                        entry.tiers.put(tier.getKey(), tier.getValue().getAsString());
+                    }
+                }
+                fresh.put(entry.ign.toLowerCase(Locale.ROOT), entry);
+            }
+            players = fresh;
+            Bukkit.getScheduler().runTask(this, this::refreshTabs);
+        } catch (Exception e) {
+            getLogger().warning("Couldn't read tiers: " + e.getMessage());
+        }
+    }
+
+    private void refreshTabs() {
+        for (Player player : Bukkit.getOnlinePlayers()) updateTab(player);
+    }
+
+    Entry entryOf(String name) {
+        return players.get(name.toLowerCase(Locale.ROOT));
+    }
+
+    /** {mode, tier} to show for this name, or null when the player has no tier. */
+    String[] shown(String name) {
+        Entry entry = entryOf(name);
+        if (entry == null || entry.tiers.isEmpty()) return null;
+        String want = getConfig().getString("show-mode", "best");
+        if (!want.equalsIgnoreCase("best")) {
+            for (Map.Entry<String, String> tier : entry.tiers.entrySet()) {
+                if (tier.getKey().equalsIgnoreCase(want)) return new String[]{tier.getKey(), tier.getValue()};
+            }
+            return null;
+        }
+        String[] best = null;
+        double bestPoints = -1;
+        for (Map.Entry<String, String> tier : entry.tiers.entrySet()) {
+            double points = POINTS.getOrDefault(tier.getValue(), 0.0);
+            if (points > bestPoints) {
+                bestPoints = points;
+                best = new String[]{tier.getKey(), tier.getValue()};
+            }
+        }
+        return best;
+    }
+
+    static String colorOf(String tier) {
+        if (tier.length() < 3) return "&7";
+        switch (tier.charAt(2)) {
+            case '1': return "&6";
+            case '2': return "&e";
+            case '3': return "&a";
+            case '4': return "&b";
+            default: return "&7";
+        }
+    }
+
+    static String color(String text) {
+        return ChatColor.translateAlternateColorCodes('&', text);
+    }
+
+    String prefixFor(String name) {
+        String[] shown = shown(name);
+        if (shown == null) return color(getConfig().getString("unranked-prefix", ""));
+        return color(getConfig().getString("prefix-format", "[%tier%] ")
+                .replace("%color%", colorOf(shown[1]))
+                .replace("%tier%", shown[1])
+                .replace("%mode%", shown[0]));
+    }
+
+    private void updateTab(Player player) {
+        if (!getConfig().getBoolean("tab-prefix", true)) return;
+        player.setPlayerListName(prefixFor(player.getName()) + player.getName());
+    }
+
+    // ---------------- events ----------------
+    @EventHandler
+    public void onJoin(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
+        updateTab(player);
+        String message = getConfig().getString("join-message", "");
+        String[] shown = shown(player.getName());
+        if (!message.isEmpty() && shown != null) {
+            event.setJoinMessage(color(message
+                    .replace("%player%", player.getName())
+                    .replace("%color%", colorOf(shown[1]))
+                    .replace("%mode%", shown[0])
+                    .replace("%tier%", shown[1])));
+        }
+    }
+
+    @EventHandler
+    public void onChat(AsyncPlayerChatEvent event) {
+        if (!getConfig().getBoolean("chat-prefix", true)) return;
+        // % has a special meaning in chat formats
+        event.setFormat(prefixFor(event.getPlayer().getName()).replace("%", "%%") + event.getFormat());
+    }
+
+    // ---------------- /tier ----------------
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
+            if (!sender.hasPermission("embertiers.reload")) {
+                sender.sendMessage(ChatColor.RED + "You can't do that.");
+                return true;
+            }
+            reloadConfig();
+            Bukkit.getScheduler().runTaskAsynchronously(this, this::fetch);
+            sender.sendMessage(ChatColor.GREEN + "Reloading tiers.");
+            return true;
+        }
+        String name = args.length > 0 ? args[0] : sender.getName();
+        Entry entry = entryOf(name);
+        if (entry == null || entry.tiers.isEmpty()) {
+            sender.sendMessage(ChatColor.GRAY + name + " has no tiers yet.");
+            return true;
+        }
+        sender.sendMessage(color("&6" + entry.ign + " &7(" + entry.region + ")"));
+        for (Map.Entry<String, String> tier : entry.tiers.entrySet()) {
+            sender.sendMessage(color("&7" + tier.getKey() + ": " + colorOf(tier.getValue()) + tier.getValue()));
+        }
+        return true;
+    }
+}
