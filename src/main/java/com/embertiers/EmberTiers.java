@@ -51,6 +51,9 @@ public class EmberTiers extends JavaPlugin implements Listener, CommandExecutor 
         saveDefaultConfig();
         getServer().getPluginManager().registerEvents(this, this);
         if (getCommand("tier") != null) getCommand("tier").setExecutor(this);
+        DuelManager duels = new DuelManager(this);
+        getServer().getPluginManager().registerEvents(duels, this);
+        if (getCommand("duel") != null) getCommand("duel").setExecutor(duels);
 
         long period = Math.max(10, getConfig().getLong("refresh-seconds", 60)) * 20L;
         Bukkit.getScheduler().runTaskTimerAsynchronously(this, this::fetch, 20L, period);
