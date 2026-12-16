@@ -13,35 +13,118 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.inventory.ItemStack;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
-/** /duel <player>, /duel accept, /duel deny, /duel setspawn <1|2>. */
+/** Duels: challenges (/duel), queues, arenas, kits. Everyone goes back to spawn after a duel. */
 public class DuelManager implements Listener, CommandExecutor {
     private static final long REQUEST_MILLIS = 30_000;
 
+    private static final class Duel {
+        UUID a, b;
+        String arena;
+        String mode;   // null = fight with your own gear
+    }
+
     private final EmberTiers plugin;
-    /** target -> challenger */
+    LobbyManager lobby;
+
     private final Map<UUID, UUID> requests = new HashMap<>();
     private final Map<UUID, Long> requestTime = new HashMap<>();
-    /** player -> opponent while a duel is running */
-    private final Map<UUID, UUID> fighting = new HashMap<>();
-    /** where to send a player back to after the duel */
+    private final Map<UUID, Duel> duels = new HashMap<>();
+    private final Set<String> busyArenas = new HashSet<>();
     private final Map<UUID, Location> back = new HashMap<>();
+    private final Map<UUID, ItemStack[]> savedInventory = new HashMap<>();
+    private final Map<UUID, ItemStack[]> savedArmor = new HashMap<>();
+    private final Map<String, LinkedHashSet<UUID>> queues = new HashMap<>();
 
     public DuelManager(EmberTiers plugin) {
         this.plugin = plugin;
+        // pair up queued players every second
+        Bukkit.getScheduler().runTaskTimer(plugin, this::matchmake, 20L, 20L);
     }
 
     private static String c(String text) {
         return ChatColor.translateAlternateColorCodes('&', text);
     }
 
-    // ---------------- arena ----------------
-    private Location spawn(int number) {
-        String path = "duel.spawn" + number + ".";
+    // ---------------- queue ----------------
+    public void joinQueue(Player player, String mode) {
+        if (duels.containsKey(player.getUniqueId())) {
+            player.sendMessage(ChatColor.RED + "You're in a duel.");
+            return;
+        }
+        leaveQueue(player, false);
+        queues.computeIfAbsent(mode, k -> new LinkedHashSet<>()).add(player.getUniqueId());
+        player.sendMessage(c("&aQueued for &e" + mode + "&a. Waiting for an opponent..."));
+    }
+
+    public boolean leaveQueue(Player player, boolean tell) {
+        boolean was = false;
+        for (LinkedHashSet<UUID> set : queues.values()) was |= set.remove(player.getUniqueId());
+        if (was && tell) player.sendMessage(ChatColor.GRAY + "You left the queue.");
+        return was;
+    }
+
+    public int queued(String mode) {
+        LinkedHashSet<UUID> set = queues.get(mode);
+        return set == null ? 0 : set.size();
+    }
+
+    public boolean isQueued(UUID id) {
+        for (LinkedHashSet<UUID> set : queues.values()) if (set.contains(id)) return true;
+        return false;
+    }
+
+    public boolean inDuel(UUID id) {
+        return duels.containsKey(id);
+    }
+
+    private void matchmake() {
+        for (Map.Entry<String, LinkedHashSet<UUID>> entry : queues.entrySet()) {
+            LinkedHashSet<UUID> set = entry.getValue();
+            while (set.size() >= 2) {
+                String arena = freeArena();
+                if (arena == null) return;   // every arena is busy, try again next second
+                List<UUID> two = new ArrayList<>(set).subList(0, 2);
+                Player a = Bukkit.getPlayer(two.get(0));
+                Player b = Bukkit.getPlayer(two.get(1));
+                set.remove(two.get(0));
+                set.remove(two.get(1));
+                if (a == null || b == null) {
+                    if (a != null) set.add(two.get(0));
+                    if (b != null) set.add(two.get(1));
+                    continue;
+                }
+                begin(a, b, entry.getKey(), arena);
+            }
+        }
+    }
+
+    // ---------------- arenas ----------------
+    private List<String> arenaIds() {
+        List<String> ids = new ArrayList<>();
+        for (int i = 1; i <= 8; i++) {
+            if (spawn(String.valueOf(i), 1) != null && spawn(String.valueOf(i), 2) != null) ids.add(String.valueOf(i));
+        }
+        return ids;
+    }
+
+    private String freeArena() {
+        for (String id : arenaIds()) if (!busyArenas.contains(id)) return id;
+        return null;
+    }
+
+    private Location spawn(String arena, int number) {
+        String path = "duel.arenas." + arena + ".spawn" + number + ".";
         String worldName = plugin.getConfig().getString(path + "world", "");
         World world = Bukkit.getWorld(worldName);
         if (world == null) return null;
@@ -53,14 +136,13 @@ public class DuelManager implements Listener, CommandExecutor {
                 (float) plugin.getConfig().getDouble(path + "pitch", 0));
     }
 
-    private void saveSpawn(int number, Location at) {
-        String path = "duel.spawn" + number + ".";
-        plugin.getConfig().set(path + "world", at.getWorld().getName());
-        plugin.getConfig().set(path + "x", at.getX());
-        plugin.getConfig().set(path + "y", at.getY());
-        plugin.getConfig().set(path + "z", at.getZ());
-        plugin.getConfig().set(path + "yaw", (double) at.getYaw());
-        plugin.getConfig().set(path + "pitch", (double) at.getPitch());
+    private void saveLocation(String path, Location at) {
+        plugin.getConfig().set(path + ".world", at.getWorld().getName());
+        plugin.getConfig().set(path + ".x", at.getX());
+        plugin.getConfig().set(path + ".y", at.getY());
+        plugin.getConfig().set(path + ".z", at.getZ());
+        plugin.getConfig().set(path + ".yaw", (double) at.getYaw());
+        plugin.getConfig().set(path + ".pitch", (double) at.getPitch());
         plugin.saveConfig();
     }
 
@@ -73,22 +155,35 @@ public class DuelManager implements Listener, CommandExecutor {
         }
         Player player = (Player) sender;
         if (args.length == 0) {
-            player.sendMessage(c("&6Duel &7- /duel <player>, /duel accept, /duel deny"));
+            player.sendMessage(c("&6Duel &7- /duel <player> [mode], /duel accept, /duel deny, /duel leave"));
             return true;
         }
         String first = args[0].toLowerCase();
 
-        if (first.equals("setspawn")) {
+        if (first.equals("setspawn") || first.equals("setlobby")) {
             if (!player.hasPermission("embertiers.admin")) {
                 player.sendMessage(ChatColor.RED + "You can't do that.");
                 return true;
             }
-            if (args.length < 2 || !(args[1].equals("1") || args[1].equals("2"))) {
-                player.sendMessage(ChatColor.RED + "Use /duel setspawn 1 or /duel setspawn 2 where you stand.");
+            if (first.equals("setlobby")) {
+                saveLocation("lobby.spawn", player.getLocation());
+                plugin.getConfig().set("lobby.enabled", true);
+                plugin.saveConfig();
+                player.sendMessage(ChatColor.GREEN + "Lobby spawn saved and the lobby is on. Players now get the hotbar menu.");
                 return true;
             }
-            saveSpawn(Integer.parseInt(args[1]), player.getLocation());
-            player.sendMessage(ChatColor.GREEN + "Duel spawn " + args[1] + " saved.");
+            if (args.length < 2 || !(args[1].equals("1") || args[1].equals("2"))) {
+                player.sendMessage(ChatColor.RED + "Use /duel setspawn <1|2> [arena number] where you stand.");
+                return true;
+            }
+            String arena = args.length > 2 ? args[2] : "1";
+            saveLocation("duel.arenas." + arena + ".spawn" + args[1], player.getLocation());
+            player.sendMessage(ChatColor.GREEN + "Arena " + arena + ", spawn " + args[1] + " saved.");
+            return true;
+        }
+
+        if (first.equals("leave")) {
+            if (!leaveQueue(player, true)) player.sendMessage(ChatColor.GRAY + "You aren't in a queue.");
             return true;
         }
 
@@ -100,13 +195,20 @@ public class DuelManager implements Listener, CommandExecutor {
                 player.sendMessage(ChatColor.RED + "You have no duel request.");
                 return true;
             }
-            start(challenger, player);
+            String arena = freeArena();
+            if (arena == null) {
+                player.sendMessage(ChatColor.RED + "Every arena is busy or none is set up. Try again in a moment.");
+                return true;
+            }
+            String mode = pendingMode.remove(player.getUniqueId());
+            begin(challenger, player, mode, arena);
             return true;
         }
 
         if (first.equals("deny")) {
             UUID challengerId = requests.remove(player.getUniqueId());
             requestTime.remove(player.getUniqueId());
+            pendingMode.remove(player.getUniqueId());
             Player challenger = challengerId == null ? null : Bukkit.getPlayer(challengerId);
             player.sendMessage(ChatColor.GRAY + "Duel request denied.");
             if (challenger != null) challenger.sendMessage(ChatColor.GRAY + player.getName() + " denied your duel.");
@@ -122,95 +224,173 @@ public class DuelManager implements Listener, CommandExecutor {
             player.sendMessage(ChatColor.RED + "You can't duel yourself.");
             return true;
         }
-        if (fighting.containsKey(player.getUniqueId()) || fighting.containsKey(target.getUniqueId())) {
+        if (duels.containsKey(player.getUniqueId()) || duels.containsKey(target.getUniqueId())) {
             player.sendMessage(ChatColor.RED + "One of you is already in a duel.");
             return true;
         }
-        if (spawn(1) == null || spawn(2) == null) {
+        if (!plugin.setting(target.getUniqueId(), "requests", true)) {
+            player.sendMessage(ChatColor.RED + target.getName() + " isn't accepting duel requests.");
+            return true;
+        }
+        String mode = null;
+        if (args.length > 1) {
+            for (String m : Kits.MODES) if (m.equalsIgnoreCase(args[1])) mode = m;
+            if (mode == null) {
+                player.sendMessage(ChatColor.RED + "Unknown mode. Use one of: " + String.join(", ", Kits.MODES));
+                return true;
+            }
+        }
+        if (arenaIds().isEmpty()) {
             player.sendMessage(ChatColor.RED + "The duel arena isn't set up yet. Ask an admin.");
             return true;
         }
         requests.put(target.getUniqueId(), player.getUniqueId());
         requestTime.put(target.getUniqueId(), System.currentTimeMillis());
-        player.sendMessage(c("&7Duel request sent to &6" + target.getName() + "&7."));
-        target.sendMessage(c("&6" + player.getName() + " &7challenged you to a duel. "
+        if (mode != null) pendingMode.put(target.getUniqueId(), mode); else pendingMode.remove(target.getUniqueId());
+        String what = mode == null ? "" : " (" + mode + " kit)";
+        player.sendMessage(c("&7Duel request sent to &6" + target.getName() + "&7" + what + "."));
+        target.sendMessage(c("&6" + player.getName() + " &7challenged you to a duel" + what + ". "
                 + "Type &a/duel accept &7or &c/duel deny &7(30 seconds)."));
         return true;
     }
 
+    private final Map<UUID, String> pendingMode = new HashMap<>();
+
     // ---------------- running a duel ----------------
-    private void start(Player a, Player b) {
-        Location one = spawn(1);
-        Location two = spawn(2);
+    private void begin(Player a, Player b, String mode, String arena) {
+        Location one = spawn(arena, 1);
+        Location two = spawn(arena, 2);
         if (one == null || two == null) {
-            a.sendMessage(ChatColor.RED + "The duel arena isn't set up yet.");
+            a.sendMessage(ChatColor.RED + "The arena isn't set up.");
+            b.sendMessage(ChatColor.RED + "The arena isn't set up.");
             return;
         }
-        back.put(a.getUniqueId(), a.getLocation());
-        back.put(b.getUniqueId(), b.getLocation());
-        fighting.put(a.getUniqueId(), b.getUniqueId());
-        fighting.put(b.getUniqueId(), a.getUniqueId());
+        leaveQueue(a, false);
+        leaveQueue(b, false);
+        Duel duel = new Duel();
+        duel.a = a.getUniqueId();
+        duel.b = b.getUniqueId();
+        duel.arena = arena;
+        duel.mode = mode;
+        duels.put(duel.a, duel);
+        duels.put(duel.b, duel);
+        busyArenas.add(arena);
         for (Player p : new Player[]{a, b}) {
+            back.put(p.getUniqueId(), p.getLocation());
+            if (mode != null) {
+                savedInventory.put(p.getUniqueId(), p.getInventory().getContents());
+                savedArmor.put(p.getUniqueId(), p.getInventory().getArmorContents());
+                giveKit(p, mode);
+            }
+            p.closeInventory();
             p.setHealth(p.getMaxHealth());
             p.setFoodLevel(20);
             p.setFireTicks(0);
         }
         a.teleport(one);
         b.teleport(two);
-        String message = c("&6Duel: &e" + a.getName() + " &7vs &e" + b.getName() + " &7- fight!");
+        String message = c("&6Duel: &e" + a.getName() + " &7vs &e" + b.getName()
+                + (mode == null ? "" : " &7(" + mode + ")") + " &7- fight!");
         a.sendMessage(message);
         b.sendMessage(message);
     }
 
-    private void finish(Player winner, Player loser) {
-        fighting.remove(winner.getUniqueId());
-        fighting.remove(loser.getUniqueId());
-        Bukkit.broadcastMessage(c("&6" + winner.getName() + " &7won a duel against &6" + loser.getName() + "&7."));
-        winner.setHealth(winner.getMaxHealth());
-        winner.setFoodLevel(20);
-        Location home = back.remove(winner.getUniqueId());
-        if (home != null) winner.teleport(home);
-        // the loser is sent back when they respawn (see onRespawn)
+    public void giveKit(Player player, String mode) {
+        Kits.Kit kit = Kits.get(mode);
+        if (kit == null) return;
+        player.getInventory().clear();
+        player.getInventory().setArmorContents(Kits.armorOf(kit));
+        List<Integer> layout = plugin.layout(player.getUniqueId(), mode);
+        for (int i = 0; i < kit.items.length; i++) {
+            int slot = (layout != null && i < layout.size() && layout.get(i) >= 0 && layout.get(i) < 36)
+                    ? layout.get(i) : i;
+            player.getInventory().setItem(slot, new ItemStack(kit.items[i], kit.amounts[i]));
+        }
+    }
+
+    /** Everybody ends up at spawn with their normal stuff, winner or not. */
+    private void toSpawn(Player p) {
+        p.setHealth(p.getMaxHealth());
+        p.setFoodLevel(20);
+        p.setFireTicks(0);
+        ItemStack[] items = savedInventory.remove(p.getUniqueId());
+        ItemStack[] armor = savedArmor.remove(p.getUniqueId());
+        Location home = back.remove(p.getUniqueId());
+        if (lobby != null && lobby.enabled()) {
+            lobby.sendToLobby(p);
+            return;
+        }
+        if (items != null) p.getInventory().setContents(items);
+        if (armor != null) p.getInventory().setArmorContents(armor);
+        if (home != null) p.teleport(home);
+    }
+
+    private void end(Duel duel, Player winner, Player loser) {
+        duels.remove(duel.a);
+        duels.remove(duel.b);
+        busyArenas.remove(duel.arena);
+        if (winner != null && loser != null) {
+            Bukkit.broadcastMessage(c("&6" + winner.getName() + " &7won a duel against &6" + loser.getName() + "&7."));
+        }
+        if (winner != null) {
+            final UUID id = winner.getUniqueId();
+            winner.sendMessage(c("&aYou won! Back to spawn in 3 seconds."));
+            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                Player again = Bukkit.getPlayer(id);
+                if (again != null && !duels.containsKey(id)) toSpawn(again);
+            }, 60L);
+        }
     }
 
     @EventHandler
     public void onDeath(PlayerDeathEvent event) {
         Player loser = event.getEntity();
-        UUID opponentId = fighting.get(loser.getUniqueId());
-        if (opponentId == null) return;
-        // nobody loses items or levels in a duel
+        Duel duel = duels.get(loser.getUniqueId());
+        if (duel == null) return;
         event.setKeepInventory(true);
         event.getDrops().clear();
         event.setKeepLevel(true);
         event.setDroppedExp(0);
-        Player winner = Bukkit.getPlayer(opponentId);
-        if (winner == null) {
-            fighting.remove(loser.getUniqueId());
-            return;
-        }
-        finish(winner, loser);
+        UUID other = duel.a.equals(loser.getUniqueId()) ? duel.b : duel.a;
+        end(duel, Bukkit.getPlayer(other), loser);
+        // skip the death screen: respawn right away and send the loser to spawn
+        final UUID id = loser.getUniqueId();
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            Player p = Bukkit.getPlayer(id);
+            if (p != null) p.spigot().respawn();
+        });
     }
 
     @EventHandler
     public void onRespawn(PlayerRespawnEvent event) {
-        Location home = back.remove(event.getPlayer().getUniqueId());
-        if (home != null) event.setRespawnLocation(home);
+        Player p = event.getPlayer();
+        if (!back.containsKey(p.getUniqueId()) && !savedInventory.containsKey(p.getUniqueId())) return;
+        if (lobby != null && lobby.enabled() && lobby.spawn() != null) event.setRespawnLocation(lobby.spawn());
+        else if (back.get(p.getUniqueId()) != null) event.setRespawnLocation(back.get(p.getUniqueId()));
+        final UUID id = p.getUniqueId();
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            Player again = Bukkit.getPlayer(id);
+            if (again != null && !duels.containsKey(id)) toSpawn(again);
+        }, 2L);
     }
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
         Player quitter = event.getPlayer();
         requests.remove(quitter.getUniqueId());
-        UUID opponentId = fighting.get(quitter.getUniqueId());
-        if (opponentId == null) return;
-        Player winner = Bukkit.getPlayer(opponentId);
-        fighting.remove(quitter.getUniqueId());
-        back.remove(quitter.getUniqueId());
-        if (winner != null) {
-            fighting.remove(winner.getUniqueId());
-            winner.sendMessage(c("&7" + quitter.getName() + " left, you win the duel."));
-            Location home = back.remove(winner.getUniqueId());
-            if (home != null) winner.teleport(home);
-        }
+        leaveQueue(quitter, false);
+        Duel duel = duels.get(quitter.getUniqueId());
+        if (duel == null) return;
+        UUID other = duel.a.equals(quitter.getUniqueId()) ? duel.b : duel.a;
+        Player winner = Bukkit.getPlayer(other);
+        if (winner != null) winner.sendMessage(c("&7" + quitter.getName() + " left, you win the duel."));
+        // give the leaver their own stuff back before the server saves them
+        ItemStack[] items = savedInventory.remove(quitter.getUniqueId());
+        ItemStack[] armor = savedArmor.remove(quitter.getUniqueId());
+        if (items != null) quitter.getInventory().setContents(items);
+        if (armor != null) quitter.getInventory().setArmorContents(armor);
+        Location home = back.remove(quitter.getUniqueId());
+        if (home != null) quitter.teleport(home);
+        end(duel, winner, null);
     }
 }

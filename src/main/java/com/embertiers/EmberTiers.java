@@ -15,12 +15,19 @@ import org.bukkit.event.player.AsyncPlayerChatEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import org.bukkit.configuration.file.YamlConfiguration;
+
+import java.io.File;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
+import java.util.UUID;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -46,14 +53,25 @@ public class EmberTiers extends JavaPlugin implements Listener, CommandExecutor 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private volatile Map<String, Entry> players = new HashMap<>();
 
+    // per-player settings and kit layouts, saved in players.yml
+    private File dataFile;
+    private YamlConfiguration data;
+    DuelManager duels;
+    LobbyManager lobby;
+
     @Override
     public void onEnable() {
         saveDefaultConfig();
         getServer().getPluginManager().registerEvents(this, this);
         if (getCommand("tier") != null) getCommand("tier").setExecutor(this);
-        DuelManager duels = new DuelManager(this);
+        dataFile = new File(getDataFolder(), "players.yml");
+        data = YamlConfiguration.loadConfiguration(dataFile);
+        duels = new DuelManager(this);
+        lobby = new LobbyManager(this, duels);
         getServer().getPluginManager().registerEvents(duels, this);
+        getServer().getPluginManager().registerEvents(lobby, this);
         if (getCommand("duel") != null) getCommand("duel").setExecutor(duels);
+        if (getCommand("party") != null) getCommand("party").setExecutor(lobby);
 
         long period = Math.max(10, getConfig().getLong("refresh-seconds", 60)) * 20L;
         Bukkit.getScheduler().runTaskTimerAsynchronously(this, this::fetch, 20L, period);
@@ -61,6 +79,35 @@ public class EmberTiers extends JavaPlugin implements Listener, CommandExecutor 
         if (getServer().getPluginManager().getPlugin("PlaceholderAPI") != null) {
             new EmberExpansion(this).register();
             getLogger().info("PlaceholderAPI found, placeholders are on.");
+        }
+    }
+
+    // ---------------- per-player data ----------------
+    boolean setting(UUID id, String key, boolean fallback) {
+        return data.getBoolean(id + ".settings." + key, fallback);
+    }
+
+    void setSetting(UUID id, String key, boolean value) {
+        data.set(id + ".settings." + key, value);
+        saveData();
+    }
+
+    List<Integer> layout(UUID id, String mode) {
+        String path = id + ".kit." + mode;
+        return data.contains(path) ? data.getIntegerList(path) : null;
+    }
+
+    void setLayout(UUID id, String mode, List<Integer> slots) {
+        data.set(id + ".kit." + mode, slots);
+        saveData();
+    }
+
+    private void saveData() {
+        try {
+            getDataFolder().mkdirs();
+            data.save(dataFile);
+        } catch (IOException e) {
+            getLogger().warning("Couldn't save players.yml: " + e.getMessage());
         }
     }
 
@@ -173,6 +220,7 @@ public class EmberTiers extends JavaPlugin implements Listener, CommandExecutor 
     @EventHandler
     public void onChat(AsyncPlayerChatEvent event) {
         if (!getConfig().getBoolean("chat-prefix", true)) return;
+        if (!setting(event.getPlayer().getUniqueId(), "chat", true)) return;
         // % has a special meaning in chat formats
         event.setFormat(prefixFor(event.getPlayer().getName()).replace("%", "%%") + event.getFormat());
     }
