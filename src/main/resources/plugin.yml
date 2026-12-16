@@ -8,7 +8,13 @@ commands:
   tier:
     description: Show a player's tiers
     usage: /tier <player>
+  duel:
+    description: Challenge a player to a duel
+    usage: /duel <player|accept|deny>
 permissions:
+  embertiers.admin:
+    description: Set up the duel arena
+    default: op
   embertiers.reload:
     description: Reload tiers from the website
     default: op

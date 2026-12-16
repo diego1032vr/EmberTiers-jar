@@ -20,3 +20,10 @@ prefix-format: "&8[%color%%tier%&8] &r"
 
 # Message when a ranked player joins. Set to "" to keep the normal one.
 join-message: "&e%player% &7joined &8(%color%%mode% %tier%&8)"
+
+# Duel arena. Stand where player 1 should spawn and run /duel setspawn 1,
+# then stand where player 2 should spawn and run /duel setspawn 2.
+# These values are filled in by that command.
+duel:
+  spawn1: {world: "", x: 0.0, y: 64.0, z: 0.0, yaw: 0.0, pitch: 0.0}
+  spawn2: {world: "", x: 0.0, y: 64.0, z: 0.0, yaw: 0.0, pitch: 0.0}
