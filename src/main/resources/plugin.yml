@@ -10,7 +10,7 @@ commands:
     usage: /tier <player>
   duel:
     description: Challenge a player to a duel
-    usage: /duel <player> [mode] | accept | deny | leave
+    usage: /duel <player> [mode] | accept | deny | leave | setspawn | setarena <1|2> [arena]
   party:
     description: Party commands
     usage: /party <create|invite|accept|leave|list>
