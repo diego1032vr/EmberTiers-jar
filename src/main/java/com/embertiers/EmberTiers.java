@@ -71,6 +71,7 @@ public class EmberTiers extends JavaPlugin implements Listener, CommandExecutor 
         getServer().getPluginManager().registerEvents(duels, this);
         getServer().getPluginManager().registerEvents(lobby, this);
         if (getCommand("duel") != null) getCommand("duel").setExecutor(duels);
+        if (getCommand("leavequeue") != null) getCommand("leavequeue").setExecutor(duels);
         if (getCommand("party") != null) getCommand("party").setExecutor(lobby);
 
         long period = Math.max(10, getConfig().getLong("refresh-seconds", 60)) * 20L;

@@ -9,12 +9,15 @@ import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Enemy;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.entity.CreatureSpawnEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
@@ -47,13 +50,15 @@ public class LobbyManager implements Listener, CommandExecutor {
     private static final String KIT_ITEM = "&c&lKit Editor";
     private static final String SETTINGS_ITEM = "&7&lSettings";
     private static final String SPAWN_ITEM = "&a&lSpawn";
+    private static final String LEAVE_ITEM = "&c&lLeave Queue";
 
     private static final int[] MODE_SLOTS = {10, 11, 12, 13, 14, 15, 16, 21, 22, 23};
 
     /** Marks our own menus. */
     static final class Menu implements InventoryHolder {
-        final String type;   // queue, kits, edit:<mode>, settings
+        final String type;   // queue, kits, edit:<mode>, settings, duel
         Inventory inventory;
+        UUID target;         // for the duel menu: who is being challenged
 
         Menu(String type) {
             this.type = type;
@@ -130,6 +135,17 @@ public class LobbyManager implements Listener, CommandExecutor {
         p.getInventory().setHeldItemSlot(0);
     }
 
+    /** Shown in the hotbar while someone is waiting in a queue. */
+    public void showLeaveItem(Player p) {
+        if (!enabled()) return;
+        p.getInventory().setItem(4, item(Material.RED_DYE, LEAVE_ITEM, "&7Right click to leave the queue"));
+    }
+
+    public void hideLeaveItem(Player p) {
+        if (!enabled()) return;
+        p.getInventory().setItem(4, null);
+    }
+
     private boolean named(ItemStack stack, String name) {
         if (stack == null || !stack.hasItemMeta()) return false;
         ItemMeta meta = stack.getItemMeta();
@@ -164,6 +180,9 @@ public class LobbyManager implements Listener, CommandExecutor {
         } else if (named(held, STATS_ITEM)) {
             event.setCancelled(true);
             Bukkit.dispatchCommand(p, "tier");
+        } else if (named(held, LEAVE_ITEM)) {
+            event.setCancelled(true);
+            duels.leaveQueue(p, true);
         } else if (named(held, SPAWN_ITEM)) {
             event.setCancelled(true);
             Location at = spawn();
@@ -196,6 +215,21 @@ public class LobbyManager implements Listener, CommandExecutor {
         if (type.equals("queue")) {
             inv.setItem(40, item(Material.BARRIER, "&c&lLeave Queue", "&7Click to leave the queue"));
         }
+        p.openInventory(inv);
+    }
+
+    /** /duel <player> opens this: pick the kit, then the challenge is sent. */
+    public void openChallengeMenu(Player p, Player target) {
+        Menu menu = new Menu("duel");
+        menu.target = target.getUniqueId();
+        Inventory inv = frame(menu, 5, "&6Duel " + target.getName());
+        for (int i = 0; i < Kits.MODES.length; i++) {
+            Kits.Kit kit = Kits.get(Kits.MODES[i]);
+            inv.setItem(MODE_SLOTS[i], item(kit.icon, "&e&l" + Kits.MODES[i],
+                    "&7Kit: &f" + Kits.MODES[i], "", "&aClick to challenge " + target.getName()));
+        }
+        inv.setItem(40, item(Material.CHEST, "&f&lOwn gear", "&7Fight with what you are carrying", "",
+                "&aClick to challenge " + target.getName()));
         p.openInventory(inv);
     }
 
@@ -261,6 +295,24 @@ public class LobbyManager implements Listener, CommandExecutor {
                 }
                 return;
             }
+        } else if (menu.type.equals("duel")) {
+            Player target = Bukkit.getPlayer(menu.target);
+            String mode = null;
+            boolean picked = false;
+            if (slot == 40) picked = true;
+            for (int i = 0; i < MODE_SLOTS.length; i++) {
+                if (MODE_SLOTS[i] == slot) {
+                    mode = Kits.MODES[i];
+                    picked = true;
+                }
+            }
+            if (!picked) return;
+            p.closeInventory();
+            if (target == null) {
+                p.sendMessage(ChatColor.RED + "That player went offline.");
+                return;
+            }
+            duels.sendRequest(p, target, mode);
         } else if (menu.type.equals("settings")) {
             if (slot == 11) plugin.setSetting(p.getUniqueId(), "requests", !plugin.setting(p.getUniqueId(), "requests", true));
             if (slot == 15) plugin.setSetting(p.getUniqueId(), "chat", !plugin.setting(p.getUniqueId(), "chat", true));
@@ -302,6 +354,17 @@ public class LobbyManager implements Listener, CommandExecutor {
     @EventHandler
     public void onDamage(EntityDamageEvent event) {
         if (event.getEntity() instanceof Player && protectedPlayer((Player) event.getEntity())) event.setCancelled(true);
+    }
+
+    /** No spiders, zombies or creepers in the lobby world. */
+    @EventHandler
+    public void onMobSpawn(CreatureSpawnEvent event) {
+        if (!enabled()) return;
+        Location at = spawn();
+        Entity mob = event.getEntity();
+        if (at != null && mob instanceof Enemy && mob.getWorld().equals(at.getWorld())) {
+            event.setCancelled(true);
+        }
     }
 
     @EventHandler

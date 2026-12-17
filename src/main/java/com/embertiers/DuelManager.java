@@ -64,12 +64,19 @@ public class DuelManager implements Listener, CommandExecutor {
         }
         leaveQueue(player, false);
         queues.computeIfAbsent(mode, k -> new LinkedHashSet<>()).add(player.getUniqueId());
-        player.sendMessage(c("&aQueued for &e" + mode + "&a. Waiting for an opponent..."));
+        player.sendMessage(c("&aQueued for &e" + mode + "&a. Waiting for an opponent... "
+                + "(leave with &e/leavequeue&a or the red dye in your hotbar)"));
+        if (lobby != null) lobby.showLeaveItem(player);
+        if (arenaIds().isEmpty()) {
+            player.sendMessage(c("&cNo duel arena is set up yet, so no match can start. "
+                    + "An admin must stand at each fighter spot and run &e/duel setarena 1&c and &e/duel setarena 2&c."));
+        }
     }
 
     public boolean leaveQueue(Player player, boolean tell) {
         boolean was = false;
         for (LinkedHashSet<UUID> set : queues.values()) was |= set.remove(player.getUniqueId());
+        if (was && lobby != null) lobby.hideLeaveItem(player);
         if (was && tell) player.sendMessage(ChatColor.GRAY + "You left the queue.");
         return was;
     }
@@ -154,6 +161,10 @@ public class DuelManager implements Listener, CommandExecutor {
             return true;
         }
         Player player = (Player) sender;
+        if (command.getName().equalsIgnoreCase("leavequeue")) {
+            if (!leaveQueue(player, true)) player.sendMessage(ChatColor.GRAY + "You aren't in a queue.");
+            return true;
+        }
         if (args.length == 0) {
             player.sendMessage(c("&6Duel &7- /duel <player> [mode], /duel accept, /duel deny, /duel leave"));
             return true;
@@ -232,26 +243,39 @@ public class DuelManager implements Listener, CommandExecutor {
             player.sendMessage(ChatColor.RED + target.getName() + " isn't accepting duel requests.");
             return true;
         }
-        String mode = null;
         if (args.length > 1) {
+            String mode = null;
             for (String m : Kits.MODES) if (m.equalsIgnoreCase(args[1])) mode = m;
             if (mode == null) {
                 player.sendMessage(ChatColor.RED + "Unknown mode. Use one of: " + String.join(", ", Kits.MODES));
                 return true;
             }
+            sendRequest(player, target, mode);
+        } else if (lobby != null) {
+            lobby.openChallengeMenu(player, target);   // pick the kit in a menu
+        } else {
+            sendRequest(player, target, null);
+        }
+        return true;
+    }
+
+    /** Sends the challenge. mode == null means everyone fights with their own gear. */
+    public void sendRequest(Player player, Player target, String mode) {
+        if (duels.containsKey(player.getUniqueId()) || duels.containsKey(target.getUniqueId())) {
+            player.sendMessage(ChatColor.RED + "One of you is already in a duel.");
+            return;
         }
         if (arenaIds().isEmpty()) {
             player.sendMessage(ChatColor.RED + "The duel arena isn't set up yet. Ask an admin.");
-            return true;
+            return;
         }
         requests.put(target.getUniqueId(), player.getUniqueId());
         requestTime.put(target.getUniqueId(), System.currentTimeMillis());
         if (mode != null) pendingMode.put(target.getUniqueId(), mode); else pendingMode.remove(target.getUniqueId());
-        String what = mode == null ? "" : " (" + mode + " kit)";
+        String what = mode == null ? " (own gear)" : " (" + mode + " kit)";
         player.sendMessage(c("&7Duel request sent to &6" + target.getName() + "&7" + what + "."));
         target.sendMessage(c("&6" + player.getName() + " &7challenged you to a duel" + what + ". "
                 + "Type &a/duel accept &7or &c/duel deny &7(30 seconds)."));
-        return true;
     }
 
     private final Map<UUID, String> pendingMode = new HashMap<>();
