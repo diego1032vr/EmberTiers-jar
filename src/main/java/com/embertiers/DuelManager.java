@@ -160,25 +160,25 @@ public class DuelManager implements Listener, CommandExecutor {
         }
         String first = args[0].toLowerCase();
 
-        if (first.equals("setspawn") || first.equals("setlobby")) {
+        if (first.equals("setspawn") || first.equals("setlobby") || first.equals("setarena")) {
             if (!player.hasPermission("embertiers.admin")) {
                 player.sendMessage(ChatColor.RED + "You can't do that.");
                 return true;
             }
-            if (first.equals("setlobby")) {
+            if (first.equals("setspawn") || first.equals("setlobby")) {
                 saveLocation("lobby.spawn", player.getLocation());
                 plugin.getConfig().set("lobby.enabled", true);
                 plugin.saveConfig();
-                player.sendMessage(ChatColor.GREEN + "Lobby spawn saved and the lobby is on. Players now get the hotbar menu.");
+                player.sendMessage(ChatColor.GREEN + "Spawn saved. The lobby is on, players now get the hotbar menu.");
                 return true;
             }
             if (args.length < 2 || !(args[1].equals("1") || args[1].equals("2"))) {
-                player.sendMessage(ChatColor.RED + "Use /duel setspawn <1|2> [arena number] where you stand.");
+                player.sendMessage(ChatColor.RED + "Use /duel setarena <1|2> [arena number] where you stand.");
                 return true;
             }
             String arena = args.length > 2 ? args[2] : "1";
             saveLocation("duel.arenas." + arena + ".spawn" + args[1], player.getLocation());
-            player.sendMessage(ChatColor.GREEN + "Arena " + arena + ", spawn " + args[1] + " saved.");
+            player.sendMessage(ChatColor.GREEN + "Arena " + arena + ", fighter spot " + args[1] + " saved.");
             return true;
         }
 
