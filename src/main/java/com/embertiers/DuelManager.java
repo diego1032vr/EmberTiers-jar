@@ -325,11 +325,12 @@ public class DuelManager implements Listener, CommandExecutor {
         player.getInventory().clear();
         player.getInventory().setArmorContents(Kits.armorOf(kit));
         List<Integer> layout = plugin.layout(player.getUniqueId(), mode);
-        for (int i = 0; i < kit.items.length; i++) {
+        for (int i = 0; i < kit.items.size() && i < 36; i++) {
             int slot = (layout != null && i < layout.size() && layout.get(i) >= 0 && layout.get(i) < 36)
                     ? layout.get(i) : i;
-            player.getInventory().setItem(slot, new ItemStack(kit.items[i], kit.amounts[i]));
+            player.getInventory().setItem(slot, kit.items.get(i).build());
         }
+        if (kit.offhand != null) player.getInventory().setItemInOffHand(kit.offhand.build());
     }
 
     /** Everybody ends up at spawn with their normal stuff, winner or not. */

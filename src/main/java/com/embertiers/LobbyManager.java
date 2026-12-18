@@ -52,7 +52,7 @@ public class LobbyManager implements Listener, CommandExecutor {
     private static final String SPAWN_ITEM = "&a&lSpawn";
     private static final String LEAVE_ITEM = "&c&lLeave Queue";
 
-    private static final int[] MODE_SLOTS = {10, 11, 12, 13, 14, 15, 16, 21, 22, 23};
+    private static final int[] MODE_SLOTS = {10, 12, 14, 16, 19, 21, 23, 25};
 
     /** Marks our own menus. */
     static final class Menu implements InventoryHolder {
@@ -251,10 +251,10 @@ public class LobbyManager implements Listener, CommandExecutor {
         Inventory inv = Bukkit.createInventory(menu, 36, c("&cKit layout: " + mode));
         menu.inventory = inv;
         List<Integer> layout = plugin.layout(p.getUniqueId(), mode);
-        for (int i = 0; i < kit.items.length; i++) {
+        for (int i = 0; i < kit.items.size() && i < 36; i++) {
             int slot = (layout != null && i < layout.size() && layout.get(i) >= 0 && layout.get(i) < 36)
                     ? layout.get(i) : i;
-            inv.setItem(slot, new ItemStack(kit.items[i], kit.amounts[i]));
+            inv.setItem(slot, kit.items.get(i).build());
         }
         p.sendMessage(c("&7Move the items where you want them (top row = hotbar). Close the menu to save."));
         p.openInventory(inv);
@@ -337,11 +337,11 @@ public class LobbyManager implements Listener, CommandExecutor {
         Kits.Kit kit = Kits.get(mode);
         boolean[] used = new boolean[36];
         List<Integer> layout = new ArrayList<>();
-        for (int i = 0; i < kit.items.length; i++) {
+        for (int i = 0; i < kit.items.size() && i < 36; i++) {
             int found = -1;
             for (int slot = 0; slot < 36 && found < 0; slot++) {
                 ItemStack stack = event.getInventory().getItem(slot);
-                if (!used[slot] && stack != null && stack.getType() == kit.items[i]) found = slot;
+                if (!used[slot] && kit.items.get(i).matches(stack)) found = slot;
             }
             if (found >= 0) used[found] = true;
             layout.add(found);
