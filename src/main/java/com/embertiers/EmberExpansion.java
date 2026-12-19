@@ -21,7 +21,7 @@ public class EmberExpansion extends PlaceholderExpansion {
 
     @Override public String getIdentifier() { return "embertiers"; }
     @Override public String getAuthor() { return "EmberTiers"; }
-    @Override public String getVersion() { return "1.0.0"; }
+    @Override public String getVersion() { return "1.1.0"; }
     @Override public boolean persist() { return true; }
 
     @Override

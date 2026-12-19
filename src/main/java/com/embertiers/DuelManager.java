@@ -296,6 +296,7 @@ public class DuelManager implements Listener, CommandExecutor {
         }
         if (args.length > 1) {
             String mode = null;
+            if ("nethpot".equalsIgnoreCase(args[1])) mode = "NethOP";
             for (String m : Kits.MODES) if (m.equalsIgnoreCase(args[1])) mode = m;
             if (mode == null) {
                 player.sendMessage(ChatColor.RED + "Unknown mode. Use one of: " + String.join(", ", Kits.MODES));
@@ -332,7 +333,19 @@ public class DuelManager implements Listener, CommandExecutor {
     private final Map<UUID, String> pendingMode = new HashMap<>();
 
     // ---------------- running a duel ----------------
+    private final Map<UUID, org.bukkit.GameMode> previousModes = new HashMap<>();
+
+    private void restoreMode(Player p) {
+        org.bukkit.GameMode old = previousModes.remove(p.getUniqueId());
+        if (old != null && old != p.getGameMode()) p.setGameMode(old);
+    }
+
     private void begin(Player a, Player b, String mode, String arena) {
+        if (back.containsKey(a.getUniqueId()) || back.containsKey(b.getUniqueId())) {
+            a.sendMessage(ChatColor.RED + "Wait until both players have returned from the previous duel.");
+            b.sendMessage(ChatColor.RED + "Wait until both players have returned from the previous duel.");
+            return;
+        }
         Location one = spawn(arena, 1);
         Location two = spawn(arena, 2);
         if (one == null || two == null) {
@@ -354,6 +367,8 @@ public class DuelManager implements Listener, CommandExecutor {
         for (Player p : new Player[]{a, b}) {
             p.sendMessage(ChatColor.GOLD + "Map: " + mapName(arena));
             back.put(p.getUniqueId(), p.getLocation());
+            previousModes.put(p.getUniqueId(), p.getGameMode());
+            p.setGameMode(org.bukkit.GameMode.SURVIVAL);
             if (mode != null) {
                 savedInventory.put(p.getUniqueId(), p.getInventory().getContents());
                 savedArmor.put(p.getUniqueId(), p.getInventory().getArmorContents());
@@ -394,6 +409,13 @@ public class DuelManager implements Listener, CommandExecutor {
         ItemStack[] items = savedInventory.remove(p.getUniqueId());
         ItemStack[] armor = savedArmor.remove(p.getUniqueId());
         Location home = back.remove(p.getUniqueId());
+        restoreMode(p);
+        if (p.getGameMode() == org.bukkit.GameMode.CREATIVE || p.getGameMode() == org.bukkit.GameMode.SPECTATOR) {
+            if (items != null) p.getInventory().setContents(items);
+            if (armor != null) p.getInventory().setArmorContents(armor);
+            if (home != null) p.teleport(home);
+            return;
+        }
         if (lobby != null && lobby.enabled()) {
             lobby.sendToLobby(p);
             return;
@@ -463,9 +485,10 @@ public class DuelManager implements Listener, CommandExecutor {
         requests.remove(quitter.getUniqueId());
         leaveQueue(quitter, false);
         Duel duel = duels.get(quitter.getUniqueId());
-        if (duel == null) return;
-        UUID other = duel.a.equals(quitter.getUniqueId()) ? duel.b : duel.a;
-        Player winner = Bukkit.getPlayer(other);
+        if (duel == null && !back.containsKey(quitter.getUniqueId())) return;
+        restoreMode(quitter);
+        UUID other = duel == null ? null : duel.a.equals(quitter.getUniqueId()) ? duel.b : duel.a;
+        Player winner = other == null ? null : Bukkit.getPlayer(other);
         if (winner != null) winner.sendMessage(c("&7" + quitter.getName() + " left, you win the duel."));
         // give the leaver their own stuff back before the server saves them
         ItemStack[] items = savedInventory.remove(quitter.getUniqueId());
@@ -474,6 +497,6 @@ public class DuelManager implements Listener, CommandExecutor {
         if (armor != null) quitter.getInventory().setArmorContents(armor);
         Location home = back.remove(quitter.getUniqueId());
         if (home != null) quitter.teleport(home);
-        end(duel, winner, null);
+        if (duel != null) end(duel, winner, null);
     }
 }
