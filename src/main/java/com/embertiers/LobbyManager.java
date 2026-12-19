@@ -84,6 +84,7 @@ public class LobbyManager implements Listener, CommandExecutor {
         this.plugin = plugin;
         this.duels = duels;
         duels.lobby = this;
+        Bukkit.getScheduler().runTaskTimer(plugin, this::tickLobby, 10L, 10L);
     }
 
     private static String c(String text) {
@@ -233,16 +234,124 @@ public class LobbyManager implements Listener, CommandExecutor {
         p.openInventory(inv);
     }
 
+    private static final String[] EFFECTS = {"Off", "Embers", "Hearts", "Stars", "Portal"};
+    private static final org.bukkit.Particle[] PARTICLES = {null, org.bukkit.Particle.FLAME,
+            org.bukkit.Particle.HEART, org.bukkit.Particle.END_ROD, org.bukkit.Particle.PORTAL};
+    private final Map<UUID, Set<UUID>> hidden = new HashMap<>();
+
+    private boolean inLobby(Player p, Location at) {
+        return at != null && protectedPlayer(p) && p.getWorld().equals(at.getWorld())
+                && p.getGameMode() != GameMode.SPECTATOR;
+    }
+
+    void refreshVisibility() {
+        Location at = spawn();
+        Set<UUID> online = new HashSet<>();
+        for (Player p : Bukkit.getOnlinePlayers()) online.add(p.getUniqueId());
+        hidden.keySet().retainAll(online);
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            UUID id = viewer.getUniqueId();
+            boolean hide = inLobby(viewer, at) && !plugin.setting(id, "players", true);
+            Set<UUID> ids = hidden.computeIfAbsent(id, k -> new HashSet<>());
+            ids.retainAll(online);
+            if (!hide && ids.isEmpty()) continue;
+            for (Player other : Bukkit.getOnlinePlayers()) {
+                UUID target = other.getUniqueId();
+                if (hide && !id.equals(target) && inLobby(other, at)) {
+                    if (ids.add(target)) viewer.hidePlayer(plugin, other);
+                } else if (ids.remove(target)) viewer.showPlayer(plugin, other);
+            }
+        }
+    }
+
+    @org.bukkit.event.EventHandler
+    public void forgetVisibility(org.bukkit.event.player.PlayerQuitEvent e) {
+        UUID id = e.getPlayer().getUniqueId();
+        hidden.remove(id);
+        hidden.values().forEach(ids -> ids.remove(id));
+    }
+
+    private void tickLobby() {
+        refreshVisibility();
+        Location at = spawn();
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            int effect = plugin.choice(p.getUniqueId(), "effect");
+            if (effect <= 0 || effect >= PARTICLES.length || !inLobby(p, at)) continue;
+            Location pos = p.getLocation().add(0, 0.35, 0);
+            for (Player viewer : Bukkit.getOnlinePlayers()) {
+                if (inLobby(viewer, at) && viewer.canSee(p)
+                        && plugin.setting(viewer.getUniqueId(), "particles", true)
+                        && viewer.getLocation().distanceSquared(pos) < 1024)
+                    viewer.spawnParticle(PARTICLES[effect], pos, 3, .28, .15, .28, .01);
+            }
+        }
+    }
+
+    private void toggle(Inventory inv, Player p, int slot, String key, String label) {
+        boolean on = plugin.setting(p.getUniqueId(), key, true);
+        inv.setItem(slot, item(on ? Material.LIME_DYE : Material.GRAY_DYE,
+                "&e" + label + (on ? ": &aOn" : ": &cOff"), "&7Click to switch"));
+    }
+
     private void openSettings(Player p) {
-        Menu menu = new Menu("settings");
-        Inventory inv = frame(menu, 3, "&7Settings");
-        boolean req = plugin.setting(p.getUniqueId(), "requests", true);
-        boolean chat = plugin.setting(p.getUniqueId(), "chat", true);
-        inv.setItem(11, item(req ? Material.LIME_DYE : Material.GRAY_DYE, "&eDuel requests: " + (req ? "&aOn" : "&cOff"),
-                "&7Let other players challenge you", "&7Click to switch"));
-        inv.setItem(15, item(chat ? Material.LIME_DYE : Material.GRAY_DYE, "&eTier in chat: " + (chat ? "&aOn" : "&cOff"),
-                "&7Show your tier before your name", "&7Click to switch"));
+        Inventory inv = frame(new Menu("settings"), 5, "&8EmberTiers &7/ Settings");
+        toggle(inv, p, 10, "requests", "Duel requests");
+        toggle(inv, p, 12, "invites", "Party invites");
+        toggle(inv, p, 14, "chat", "Tier in chat");
+        toggle(inv, p, 16, "players", "Show lobby players");
+        toggle(inv, p, 31, "particles", "See lobby effects");
+        int effect = plugin.choice(p.getUniqueId(), "effect");
+        inv.setItem(29, item(Material.FIREWORK_STAR, "&dCosmetics",
+                "&7Selected: &f" + EFFECTS[Math.max(0, Math.min(4, effect))], "&7Click to choose a lobby effect"));
+        String map = String.valueOf(plugin.choice(p.getUniqueId(), "map"));
+        inv.setItem(33, item(Material.FILLED_MAP, "&6Maps",
+                "&7Preferred: &f" + (duels.arenaIds().contains(map) ? duels.mapName(map) : "Random"),
+                "&7Busy maps are skipped"));
         p.openInventory(inv);
+    }
+
+    private void picker(Player p, boolean maps) {
+        String key = maps ? "map" : "effect";
+        Inventory inv = frame(new Menu(key), 4, maps ? "&8Preferred map" : "&8Lobby cosmetics");
+        int active = plugin.choice(p.getUniqueId(), key);
+        java.util.List<String> ids = duels.arenaIds();
+        Material[] icons = {Material.BARRIER, Material.BLAZE_POWDER, Material.POPPY,
+                Material.NETHER_STAR, Material.ENDER_PEARL};
+        for (int i = 0; i < (maps ? 9 : EFFECTS.length); i++) {
+            if (maps && i > 0 && !ids.contains(String.valueOf(i))) continue;
+            String name = maps ? (i == 0 ? "Random" : duels.mapName(String.valueOf(i))) : EFFECTS[i];
+            inv.setItem(9 + i, item(maps ? (i == 0 ? Material.COMPASS : Material.MAP) : icons[i],
+                    (active == i ? "&a" : "&f") + name, active == i ? "&aSelected" : "&7Click to select"));
+        }
+        if (maps && ids.isEmpty()) inv.setItem(13, item(Material.BARRIER, "&cNo arenas configured"));
+        inv.setItem(31, item(Material.ARROW, "&eBack to settings"));
+        p.openInventory(inv);
+    }
+
+    private void settingsClick(Player p, Menu menu, int slot) {
+        if (p.getOpenInventory().getTopInventory().getHolder() != menu || duels.inDuel(p.getUniqueId())) return;
+        UUID id = p.getUniqueId();
+        if (menu.type.equals("settings")) {
+            if (slot == 29 || slot == 33) { picker(p, slot == 33); return; }
+            String key = switch (slot) {
+                case 10 -> "requests";
+                case 12 -> "invites";
+                case 14 -> "chat";
+                case 16 -> "players";
+                case 31 -> "particles";
+                default -> null;
+            };
+            if (key == null) return;
+            plugin.setSetting(id, key, !plugin.setting(id, key, true));
+            if (slot == 16) refreshVisibility();
+        } else if (slot != 31) {
+            int index = slot - 9;
+            if (index < 0 || index > 8) return;
+            if (menu.type.equals("map") && index != 0 && !duels.arenaIds().contains(String.valueOf(index))) return;
+            if (menu.type.equals("effect") && index >= EFFECTS.length) return;
+            plugin.choose(id, menu.type, index);
+        }
+        openSettings(p);
     }
 
     private void openEditor(Player p, String mode) {
@@ -313,10 +422,8 @@ public class LobbyManager implements Listener, CommandExecutor {
                 return;
             }
             duels.sendRequest(p, target, mode);
-        } else if (menu.type.equals("settings")) {
-            if (slot == 11) plugin.setSetting(p.getUniqueId(), "requests", !plugin.setting(p.getUniqueId(), "requests", true));
-            if (slot == 15) plugin.setSetting(p.getUniqueId(), "chat", !plugin.setting(p.getUniqueId(), "chat", true));
-            if (slot == 11 || slot == 15) openSettings(p);
+        } else if (menu.type.equals("settings") || menu.type.equals("effect") || menu.type.equals("map")) {
+            Bukkit.getScheduler().runTask(plugin, () -> settingsClick(p, menu, slot));
         }
     }
 
@@ -458,6 +565,10 @@ public class LobbyManager implements Listener, CommandExecutor {
                 Player target = args.length > 1 ? Bukkit.getPlayer(args[1]) : null;
                 if (target == null || target.equals(p)) {
                     p.sendMessage(ChatColor.RED + "Use /party invite <online player>.");
+                    return true;
+                }
+                if (!plugin.setting(target.getUniqueId(), "invites", true)) {
+                    p.sendMessage(ChatColor.RED + "That player has party invites off.");
                     return true;
                 }
                 partyInvites.put(target.getUniqueId(), p.getUniqueId());

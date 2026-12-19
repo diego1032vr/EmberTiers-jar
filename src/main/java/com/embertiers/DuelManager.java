@@ -32,6 +32,7 @@ public class DuelManager implements Listener, CommandExecutor {
         UUID a, b;
         String arena;
         String mode;   // null = fight with your own gear
+        long start = System.currentTimeMillis();
     }
 
     private final EmberTiers plugin;
@@ -91,6 +92,43 @@ public class DuelManager implements Listener, CommandExecutor {
         return false;
     }
 
+    // ---- numbers for the scoreboard ----
+    public int fights() {
+        return duels.size() / 2;
+    }
+
+    public int fightingPlayers() {
+        return duels.size();
+    }
+
+    public int queuedTotal() {
+        int total = 0;
+        for (LinkedHashSet<UUID> set : queues.values()) total += set.size();
+        return total;
+    }
+
+    public String queuedMode(UUID id) {
+        for (Map.Entry<String, LinkedHashSet<UUID>> e : queues.entrySet()) if (e.getValue().contains(id)) return e.getKey();
+        return null;
+    }
+
+    public String modeOf(UUID id) {
+        Duel d = duels.get(id);
+        return d == null || d.mode == null ? "Own gear" : d.mode;
+    }
+
+    public String opponentName(UUID id) {
+        Duel d = duels.get(id);
+        if (d == null) return "-";
+        Player other = Bukkit.getPlayer(d.a.equals(id) ? d.b : d.a);
+        return other == null ? "-" : other.getName();
+    }
+
+    public long startedAt(UUID id) {
+        Duel d = duels.get(id);
+        return d == null ? System.currentTimeMillis() : d.start;
+    }
+
     public boolean inDuel(UUID id) {
         return duels.containsKey(id);
     }
@@ -99,9 +137,10 @@ public class DuelManager implements Listener, CommandExecutor {
         for (Map.Entry<String, LinkedHashSet<UUID>> entry : queues.entrySet()) {
             LinkedHashSet<UUID> set = entry.getValue();
             while (set.size() >= 2) {
-                String arena = freeArena();
-                if (arena == null) return;   // every arena is busy, try again next second
                 List<UUID> two = new ArrayList<>(set).subList(0, 2);
+                String arena = freeArena(two.get(0), two.get(1));
+                if (arena == null) return;   // every arena is busy, try again next second
+
                 Player a = Bukkit.getPlayer(two.get(0));
                 Player b = Bukkit.getPlayer(two.get(1));
                 set.remove(two.get(0));
@@ -117,7 +156,7 @@ public class DuelManager implements Listener, CommandExecutor {
     }
 
     // ---------------- arenas ----------------
-    private List<String> arenaIds() {
+    List<String> arenaIds() {
         List<String> ids = new ArrayList<>();
         for (int i = 1; i <= 8; i++) {
             if (spawn(String.valueOf(i), 1) != null && spawn(String.valueOf(i), 2) != null) ids.add(String.valueOf(i));
@@ -125,9 +164,21 @@ public class DuelManager implements Listener, CommandExecutor {
         return ids;
     }
 
-    private String freeArena() {
-        for (String id : arenaIds()) if (!busyArenas.contains(id)) return id;
-        return null;
+    String mapName(String id) {
+        return plugin.getConfig().getString("duel.arenas." + id + ".name", "Arena " + id);
+    }
+
+    private String freeArena(UUID a, UUID b) {
+        List<String> open = arenaIds();
+        open.removeAll(busyArenas);
+        if (open.isEmpty()) return null;
+        java.util.Random random = java.util.concurrent.ThreadLocalRandom.current();
+        String first = String.valueOf(plugin.choice(a, "map"));
+        String second = String.valueOf(plugin.choice(b, "map"));
+        if (open.contains(first) && open.contains(second)) return random.nextBoolean() ? first : second;
+        if (open.contains(first)) return first;
+        if (open.contains(second)) return second;
+        return open.get(random.nextInt(open.size()));
     }
 
     private Location spawn(String arena, int number) {
@@ -206,7 +257,7 @@ public class DuelManager implements Listener, CommandExecutor {
                 player.sendMessage(ChatColor.RED + "You have no duel request.");
                 return true;
             }
-            String arena = freeArena();
+            String arena = freeArena(challengerId, player.getUniqueId());
             if (arena == null) {
                 player.sendMessage(ChatColor.RED + "Every arena is busy or none is set up. Try again in a moment.");
                 return true;
@@ -299,7 +350,9 @@ public class DuelManager implements Listener, CommandExecutor {
         duels.put(duel.a, duel);
         duels.put(duel.b, duel);
         busyArenas.add(arena);
+        if (lobby != null) lobby.refreshVisibility();
         for (Player p : new Player[]{a, b}) {
+            p.sendMessage(ChatColor.GOLD + "Map: " + mapName(arena));
             back.put(p.getUniqueId(), p.getLocation());
             if (mode != null) {
                 savedInventory.put(p.getUniqueId(), p.getInventory().getContents());
@@ -354,6 +407,11 @@ public class DuelManager implements Listener, CommandExecutor {
         duels.remove(duel.a);
         duels.remove(duel.b);
         busyArenas.remove(duel.arena);
+        if (winner != null) {   // wins and win streaks for the scoreboard
+            UUID loserId = duel.a.equals(winner.getUniqueId()) ? duel.b : duel.a;
+            plugin.recordWin(winner.getUniqueId());
+            plugin.recordLoss(loserId);
+        }
         if (winner != null && loser != null) {
             Bukkit.broadcastMessage(c("&6" + winner.getName() + " &7won a duel against &6" + loser.getName() + "&7."));
         }

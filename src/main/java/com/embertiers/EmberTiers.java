@@ -68,6 +68,8 @@ public class EmberTiers extends JavaPlugin implements Listener, CommandExecutor 
         data = YamlConfiguration.loadConfiguration(dataFile);
         duels = new DuelManager(this);
         lobby = new LobbyManager(this, duels);
+        ScoreboardManager board = new ScoreboardManager(this, duels);
+        getServer().getPluginManager().registerEvents(board, this);
         getServer().getPluginManager().registerEvents(duels, this);
         getServer().getPluginManager().registerEvents(lobby, this);
         if (getCommand("duel") != null) getCommand("duel").setExecutor(duels);
@@ -83,7 +85,59 @@ public class EmberTiers extends JavaPlugin implements Listener, CommandExecutor 
         }
     }
 
+    // ---------------- profile numbers for the scoreboard ----------------
+    String regionOf(String name) {
+        Entry entry = entryOf(name);
+        return entry == null ? null : entry.region;
+    }
+
+    double totalPoints(String name) {
+        Entry entry = entryOf(name);
+        double sum = 0;
+        if (entry != null) for (String tier : entry.tiers.values()) sum += POINTS.getOrDefault(tier, 0.0);
+        return sum;
+    }
+
+    static String titleFor(double points) {
+        if (points >= 250) return "Combat Master";
+        if (points >= 100) return "Combat Ace";
+        if (points >= 50) return "Combat Specialist";
+        if (points >= 20) return "Combat Cadet";
+        return "Combat Novice";
+    }
+
+    static String pts(double points) {
+        return points == Math.rint(points) ? String.valueOf((long) points)
+                : String.format(Locale.ROOT, "%.1f", points);
+    }
+
+    int stat(UUID id, String key) {
+        return data.getInt(id + ".stats." + key, 0);
+    }
+
+    void recordWin(UUID id) {
+        int streak = stat(id, "streak") + 1;
+        data.set(id + ".stats.wins", stat(id, "wins") + 1);
+        data.set(id + ".stats.streak", streak);
+        if (streak > stat(id, "best")) data.set(id + ".stats.best", streak);
+        saveData();
+    }
+
+    void recordLoss(UUID id) {
+        data.set(id + ".stats.streak", 0);
+        saveData();
+    }
+
     // ---------------- per-player data ----------------
+    int choice(UUID id, String key) {
+        return data.getInt(id + ".settings." + key, 0);
+    }
+
+    void choose(UUID id, String key, int value) {
+        data.set(id + ".settings." + key, value);
+        saveData();
+    }
+
     boolean setting(UUID id, String key, boolean fallback) {
         return data.getBoolean(id + ".settings." + key, fallback);
     }
