@@ -21,6 +21,13 @@ prefix-format: "&8[%color%%tier%&8] &r"
 # Message when a ranked player joins. Set to "" to keep the normal one.
 join-message: "&e%player% &7joined &8(%color%%mode% %tier%&8)"
 
+# Sidebar scoreboard (SERVER and PROFILE panels in the lobby, DUEL during a fight).
+scoreboard:
+  enabled: true
+  title: "&6&o&lEmber&f&o&lTiers &7Duels"
+  subtitle: "Duels + Season I"
+  footer: "&6embertiers.workers.dev"
+
 # Spawn: run /duel setspawn where players should spawn. That turns the lobby on:
 # everyone gets the hotbar menu (Queue Duels, Create Party, My Tiers, Kit Editor,
 # Settings, Spawn) and is protected from damage and building (creative is exempt).
