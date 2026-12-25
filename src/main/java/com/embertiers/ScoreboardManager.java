@@ -77,7 +77,7 @@ public class ScoreboardManager implements Listener {
         out.add(c(" &fWins: &a" + plugin.stat(id, "wins")));
         out.add(c(" &fHighest Streak: &6" + plugin.stat(id, "best")));
         out.add(sep(3));
-        out.add(c(plugin.getConfig().getString("scoreboard.footer", "&6embertiers.workers.dev")));
+        out.add(c(plugin.getConfig().getString("scoreboard.footer", "&6embertiers.1032vr.workers.dev")));
         return out;
     }
 

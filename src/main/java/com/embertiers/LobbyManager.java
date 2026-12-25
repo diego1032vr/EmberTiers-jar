@@ -52,7 +52,7 @@ public class LobbyManager implements Listener, CommandExecutor {
     private static final String SPAWN_ITEM = "&a&lSpawn";
     private static final String LEAVE_ITEM = "&c&lLeave Queue";
 
-    private static final int[] MODE_SLOTS = {10, 12, 14, 16, 19, 21, 23, 25};
+    private static final int[] MODE_SLOTS = {10, 11, 12, 13, 14, 15, 16, 22, 30, 32};
 
     /** Marks our own menus. */
     static final class Menu implements InventoryHolder {
@@ -60,6 +60,7 @@ public class LobbyManager implements Listener, CommandExecutor {
         Inventory inventory;
         UUID target;         // for the duel menu: who is being challenged
 
+        boolean subtiers;
         Menu(String type) {
             this.type = type;
         }
@@ -84,7 +85,6 @@ public class LobbyManager implements Listener, CommandExecutor {
         this.plugin = plugin;
         this.duels = duels;
         duels.lobby = this;
-        Bukkit.getScheduler().runTaskTimer(plugin, this::tickLobby, 10L, 10L);
     }
 
     private static String c(String text) {
@@ -201,21 +201,45 @@ public class LobbyManager implements Listener, CommandExecutor {
     }
 
     private void openModeMenu(Player p, String type, String title) {
+        if (type.equals("queue")) {
+            openQueue(p, false);
+            return;
+        }
         Menu menu = new Menu(type);
         Inventory inv = frame(menu, 5, title);
         for (int i = 0; i < Kits.MODES.length; i++) {
             String mode = Kits.MODES[i];
             Kits.Kit kit = Kits.get(mode);
-            if (type.equals("queue")) {
-                inv.setItem(MODE_SLOTS[i], item(kit.icon, "&e&l" + mode,
-                        "&7In queue: &f" + duels.queued(mode), "", "&aClick to queue"));
-            } else {
-                inv.setItem(MODE_SLOTS[i], item(kit.icon, "&e&l" + mode, "&7Click to edit your layout"));
-            }
+            inv.setItem(MODE_SLOTS[i], item(kit.icon, "&e&l" + mode, "&7Click to edit your layout"));
         }
-        if (type.equals("queue")) {
-            inv.setItem(40, item(Material.BARRIER, "&c&lLeave Queue", "&7Click to leave the queue"));
+        p.openInventory(inv);
+    }
+
+    private void openQueue(Player p, boolean subtiers) {
+        if (duels.inDuel(p.getUniqueId())) {
+            p.sendMessage(c("&cFinish your duel before joining a queue."));
+            return;
         }
+        Menu menu = new Menu("queue");
+        menu.subtiers = subtiers;
+        Inventory inv = frame(menu, 5, "&9⚒ Select Kit &8• &6EmberTiers");
+        for (int slot = 10; slot <= 34; slot++) {
+            if (slot % 9 != 0 && slot % 9 != 8)
+                inv.setItem(slot, slot / 9 == 2 ? item(Material.CYAN_STAINED_GLASS_PANE, " ") : null);
+        }
+        for (int i = 0; i < Kits.MODES.length; i++) {
+            if ((i >= 8) != subtiers) continue;
+            String mode = Kits.MODES[i];
+            Material icon = mode.startsWith("Axe") ? Material.SHIELD : Kits.get(mode).icon;
+            inv.setItem(MODE_SLOTS[i], item(icon, "&e&l" + mode,
+                mode.startsWith("Axe") ? "&bShield equipped in offhand" : "&7Practice duel",
+                "&7Waiting: &f" + duels.queued(mode), "&aClick to join", "&8/queue " + mode));
+        }
+        inv.setItem(28, item(Material.RED_DYE, "&cLeave queue"));
+        inv.setItem(34, item(Material.BOOK, "&eKit editor", "&7Rearrange your inventory"));
+        inv.setItem(40, item(Material.MUSIC_DISC_WAIT, "&e&lKit Pages",
+            subtiers ? "&8• Main Kits" : "&b▶ Main Kits", subtiers ? "&b▶ Subtiers" : "&8• Subtiers",
+            "&7Click to switch pages"));
         p.openInventory(inv);
     }
 
@@ -234,124 +258,16 @@ public class LobbyManager implements Listener, CommandExecutor {
         p.openInventory(inv);
     }
 
-    private static final String[] EFFECTS = {"Off", "Embers", "Hearts", "Stars", "Portal"};
-    private static final org.bukkit.Particle[] PARTICLES = {null, org.bukkit.Particle.FLAME,
-            org.bukkit.Particle.HEART, org.bukkit.Particle.END_ROD, org.bukkit.Particle.PORTAL};
-    private final Map<UUID, Set<UUID>> hidden = new HashMap<>();
-
-    private boolean inLobby(Player p, Location at) {
-        return at != null && protectedPlayer(p) && p.getWorld().equals(at.getWorld())
-                && p.getGameMode() != GameMode.SPECTATOR;
-    }
-
-    void refreshVisibility() {
-        Location at = spawn();
-        Set<UUID> online = new HashSet<>();
-        for (Player p : Bukkit.getOnlinePlayers()) online.add(p.getUniqueId());
-        hidden.keySet().retainAll(online);
-        for (Player viewer : Bukkit.getOnlinePlayers()) {
-            UUID id = viewer.getUniqueId();
-            boolean hide = inLobby(viewer, at) && !plugin.setting(id, "players", true);
-            Set<UUID> ids = hidden.computeIfAbsent(id, k -> new HashSet<>());
-            ids.retainAll(online);
-            if (!hide && ids.isEmpty()) continue;
-            for (Player other : Bukkit.getOnlinePlayers()) {
-                UUID target = other.getUniqueId();
-                if (hide && !id.equals(target) && inLobby(other, at)) {
-                    if (ids.add(target)) viewer.hidePlayer(plugin, other);
-                } else if (ids.remove(target)) viewer.showPlayer(plugin, other);
-            }
-        }
-    }
-
-    @org.bukkit.event.EventHandler
-    public void forgetVisibility(org.bukkit.event.player.PlayerQuitEvent e) {
-        UUID id = e.getPlayer().getUniqueId();
-        hidden.remove(id);
-        hidden.values().forEach(ids -> ids.remove(id));
-    }
-
-    private void tickLobby() {
-        refreshVisibility();
-        Location at = spawn();
-        for (Player p : Bukkit.getOnlinePlayers()) {
-            int effect = plugin.choice(p.getUniqueId(), "effect");
-            if (effect <= 0 || effect >= PARTICLES.length || !inLobby(p, at)) continue;
-            Location pos = p.getLocation().add(0, 0.35, 0);
-            for (Player viewer : Bukkit.getOnlinePlayers()) {
-                if (inLobby(viewer, at) && viewer.canSee(p)
-                        && plugin.setting(viewer.getUniqueId(), "particles", true)
-                        && viewer.getLocation().distanceSquared(pos) < 1024)
-                    viewer.spawnParticle(PARTICLES[effect], pos, 3, .28, .15, .28, .01);
-            }
-        }
-    }
-
-    private void toggle(Inventory inv, Player p, int slot, String key, String label) {
-        boolean on = plugin.setting(p.getUniqueId(), key, true);
-        inv.setItem(slot, item(on ? Material.LIME_DYE : Material.GRAY_DYE,
-                "&e" + label + (on ? ": &aOn" : ": &cOff"), "&7Click to switch"));
-    }
-
     private void openSettings(Player p) {
-        Inventory inv = frame(new Menu("settings"), 5, "&8EmberTiers &7/ Settings");
-        toggle(inv, p, 10, "requests", "Duel requests");
-        toggle(inv, p, 12, "invites", "Party invites");
-        toggle(inv, p, 14, "chat", "Tier in chat");
-        toggle(inv, p, 16, "players", "Show lobby players");
-        toggle(inv, p, 31, "particles", "See lobby effects");
-        int effect = plugin.choice(p.getUniqueId(), "effect");
-        inv.setItem(29, item(Material.FIREWORK_STAR, "&dCosmetics",
-                "&7Selected: &f" + EFFECTS[Math.max(0, Math.min(4, effect))], "&7Click to choose a lobby effect"));
-        String map = String.valueOf(plugin.choice(p.getUniqueId(), "map"));
-        inv.setItem(33, item(Material.FILLED_MAP, "&6Maps",
-                "&7Preferred: &f" + (duels.arenaIds().contains(map) ? duels.mapName(map) : "Random"),
-                "&7Busy maps are skipped"));
+        Menu menu = new Menu("settings");
+        Inventory inv = frame(menu, 3, "&7Settings");
+        boolean req = plugin.setting(p.getUniqueId(), "requests", true);
+        boolean chat = plugin.setting(p.getUniqueId(), "chat", true);
+        inv.setItem(11, item(req ? Material.LIME_DYE : Material.GRAY_DYE, "&eDuel requests: " + (req ? "&aOn" : "&cOff"),
+                "&7Let other players challenge you", "&7Click to switch"));
+        inv.setItem(15, item(chat ? Material.LIME_DYE : Material.GRAY_DYE, "&eTier in chat: " + (chat ? "&aOn" : "&cOff"),
+                "&7Show your tier before your name", "&7Click to switch"));
         p.openInventory(inv);
-    }
-
-    private void picker(Player p, boolean maps) {
-        String key = maps ? "map" : "effect";
-        Inventory inv = frame(new Menu(key), 4, maps ? "&8Preferred map" : "&8Lobby cosmetics");
-        int active = plugin.choice(p.getUniqueId(), key);
-        java.util.List<String> ids = duels.arenaIds();
-        Material[] icons = {Material.BARRIER, Material.BLAZE_POWDER, Material.POPPY,
-                Material.NETHER_STAR, Material.ENDER_PEARL};
-        for (int i = 0; i < (maps ? 9 : EFFECTS.length); i++) {
-            if (maps && i > 0 && !ids.contains(String.valueOf(i))) continue;
-            String name = maps ? (i == 0 ? "Random" : duels.mapName(String.valueOf(i))) : EFFECTS[i];
-            inv.setItem(9 + i, item(maps ? (i == 0 ? Material.COMPASS : Material.MAP) : icons[i],
-                    (active == i ? "&a" : "&f") + name, active == i ? "&aSelected" : "&7Click to select"));
-        }
-        if (maps && ids.isEmpty()) inv.setItem(13, item(Material.BARRIER, "&cNo arenas configured"));
-        inv.setItem(31, item(Material.ARROW, "&eBack to settings"));
-        p.openInventory(inv);
-    }
-
-    private void settingsClick(Player p, Menu menu, int slot) {
-        if (p.getOpenInventory().getTopInventory().getHolder() != menu || duels.inDuel(p.getUniqueId())) return;
-        UUID id = p.getUniqueId();
-        if (menu.type.equals("settings")) {
-            if (slot == 29 || slot == 33) { picker(p, slot == 33); return; }
-            String key = switch (slot) {
-                case 10 -> "requests";
-                case 12 -> "invites";
-                case 14 -> "chat";
-                case 16 -> "players";
-                case 31 -> "particles";
-                default -> null;
-            };
-            if (key == null) return;
-            plugin.setSetting(id, key, !plugin.setting(id, key, true));
-            if (slot == 16) refreshVisibility();
-        } else if (slot != 31) {
-            int index = slot - 9;
-            if (index < 0 || index > 8) return;
-            if (menu.type.equals("map") && index != 0 && !duels.arenaIds().contains(String.valueOf(index))) return;
-            if (menu.type.equals("effect") && index >= EFFECTS.length) return;
-            plugin.choose(id, menu.type, index);
-        }
-        openSettings(p);
     }
 
     private void openEditor(Player p, String mode) {
@@ -388,22 +304,27 @@ public class LobbyManager implements Listener, CommandExecutor {
         if (!inTop) return;
         int slot = event.getRawSlot();
         if (menu.type.equals("queue") || menu.type.equals("kits")) {
-            if (menu.type.equals("queue") && slot == 40) {
-                duels.leaveQueue(p, true);
-                p.closeInventory();
-                return;
-            }
-            for (int i = 0; i < MODE_SLOTS.length; i++) {
-                if (MODE_SLOTS[i] != slot) continue;
-                String mode = Kits.MODES[i];
-                if (menu.type.equals("queue")) {
-                    p.closeInventory();
-                    duels.joinQueue(p, mode);
-                } else {
-                    openEditor(p, mode);
+            boolean queue = menu.type.equals("queue");
+            if (!queue && !enabled()) return;
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (!p.isOnline() || p.getOpenInventory().getTopInventory().getHolder() != menu
+                        || duels.inDuel(p.getUniqueId())) return;
+                if (queue && slot == 40) { openQueue(p, !menu.subtiers); return; }
+                if (queue && slot == 28) { duels.leaveQueue(p, true); p.closeInventory(); return; }
+                if (queue && slot == 34) {
+                    if (enabled()) openModeMenu(p, "kits", "&6Kit Editor");
+                    else p.sendMessage(c("&7Kit editing requires the lobby."));
+                    return;
                 }
-                return;
-            }
+                for (int i = 0; i < MODE_SLOTS.length; i++) {
+                    if (MODE_SLOTS[i] != slot || (queue && (i >= 8) != menu.subtiers)) continue;
+                    if (queue) {
+                        p.closeInventory();
+                        duels.joinQueue(p, Kits.MODES[i]);
+                    } else openEditor(p, Kits.MODES[i]);
+                    return;
+                }
+            });
         } else if (menu.type.equals("duel")) {
             Player target = Bukkit.getPlayer(menu.target);
             String mode = null;
@@ -422,8 +343,10 @@ public class LobbyManager implements Listener, CommandExecutor {
                 return;
             }
             duels.sendRequest(p, target, mode);
-        } else if (menu.type.equals("settings") || menu.type.equals("effect") || menu.type.equals("map")) {
-            Bukkit.getScheduler().runTask(plugin, () -> settingsClick(p, menu, slot));
+        } else if (menu.type.equals("settings")) {
+            if (slot == 11) plugin.setSetting(p.getUniqueId(), "requests", !plugin.setting(p.getUniqueId(), "requests", true));
+            if (slot == 15) plugin.setSetting(p.getUniqueId(), "chat", !plugin.setting(p.getUniqueId(), "chat", true));
+            if (slot == 11 || slot == 15) openSettings(p);
         }
     }
 
@@ -548,6 +471,29 @@ public class LobbyManager implements Listener, CommandExecutor {
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (!(sender instanceof Player)) return true;
         Player p = (Player) sender;
+        if (command.getName().equalsIgnoreCase("spawn")) {
+            if (duels.inDuel(p.getUniqueId())) p.sendMessage(c("&cFinish your duel first."));
+            else if (!enabled() || spawn() == null) p.sendMessage(c("&cSpawn has not been set."));
+            else {
+                duels.leaveQueue(p, false);
+                if (!p.teleport(spawn())) p.sendMessage(c("&cTeleport cancelled."));
+            }
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("queue")) {
+            if (args.length == 0) { openQueue(p, false); return true; }
+            String kit = args[0];
+            if (kit.equalsIgnoreCase("Crystal")) kit = "Vanilla";
+            if (kit.equalsIgnoreCase("NethPot")) kit = "NethOP";
+            for (String mode : Kits.MODES) {
+                if (args.length == 1 && mode.equalsIgnoreCase(kit)) {
+                    duels.joinQueue(p, mode);
+                    return true;
+                }
+            }
+            p.sendMessage(c("&e/queue &7" + String.join(", ", Kits.MODES)));
+            return true;
+        }
         String sub = args.length == 0 ? "list" : args[0].toLowerCase();
         switch (sub) {
             case "create":
@@ -565,10 +511,6 @@ public class LobbyManager implements Listener, CommandExecutor {
                 Player target = args.length > 1 ? Bukkit.getPlayer(args[1]) : null;
                 if (target == null || target.equals(p)) {
                     p.sendMessage(ChatColor.RED + "Use /party invite <online player>.");
-                    return true;
-                }
-                if (!plugin.setting(target.getUniqueId(), "invites", true)) {
-                    p.sendMessage(ChatColor.RED + "That player has party invites off.");
                     return true;
                 }
                 partyInvites.put(target.getUniqueId(), p.getUniqueId());

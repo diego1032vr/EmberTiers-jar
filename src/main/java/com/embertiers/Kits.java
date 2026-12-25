@@ -26,8 +26,6 @@ public final class Kits {
             this.potion = potion;
         }
 
-        private boolean potSword;
-
         public ItemStack build() {
             ItemStack stack = new ItemStack(material, amount);
             if (potion != null) {
@@ -36,11 +34,6 @@ public final class Kits {
                     ((PotionMeta) meta).setBasePotionType(potion);
                     stack.setItemMeta(meta);
                 }
-            }
-            if (potSword) {
-                stack.addEnchantment(org.bukkit.enchantments.Enchantment.SHARPNESS, 5);
-                stack.addEnchantment(org.bukkit.enchantments.Enchantment.UNBREAKING, 3);
-                stack.addEnchantment(org.bukkit.enchantments.Enchantment.FIRE_ASPECT, 2);
             }
             return stack;
         }
@@ -81,7 +74,7 @@ public final class Kits {
         }
     }
 
-    public static final String[] MODES = {"Vanilla", "UHC", "Pot", "NethOP", "SMP", "Sword", "Axe", "Mace"};
+    public static final String[] MODES = {"Sword", "Axe", "Mace", "UHC", "NethOP", "Pot", "SMP", "Vanilla", "NoShield", "AxeOnly"};
 
     private static final Map<String, Kit> KITS = new HashMap<>();
 
@@ -125,7 +118,6 @@ public final class Kits {
                 .potion(PotionType.LONG_FIRE_RESISTANCE, 2)
                 .potion(PotionType.STRONG_STRENGTH, 2)
                 .off(Material.COOKED_BEEF, 5);
-        pot.items.get(0).potSword = true;
         KITS.put("Pot", pot);
 
         // Netherite OP: netherite armor and potions
@@ -156,7 +148,7 @@ public final class Kits {
 
         // Axe: diamond armor, axe, tools and ranged
         KITS.put("Axe", new Kit(Material.DIAMOND_AXE, diamond())
-                .add(Material.DIAMOND_AXE, 1).add(Material.DIAMOND_SWORD, 1).add(Material.BOW, 1)
+                .add(Material.DIAMOND_AXE, 1).add(Material.DIAMOND_PICKAXE, 1).add(Material.BOW, 1)
                 .add(Material.CROSSBOW, 1).add(Material.ARROW, 5).off(Material.SHIELD, 1));
 
         // Mace: netherite armor, mace, wind charges, pearls
@@ -169,6 +161,8 @@ public final class Kits {
                 .add(Material.GOLDEN_APPLE, 64).add(Material.GOLDEN_APPLE, 64)
                 .off(Material.TOTEM_OF_UNDYING, 1);
         KITS.put("Mace", mace);
+        KITS.put("NoShield", new Kit(Material.IRON_SWORD, diamond()).add(Material.DIAMOND_SWORD, 1));
+        KITS.put("AxeOnly", new Kit(Material.IRON_AXE, diamond()).add(Material.DIAMOND_AXE, 1).off(Material.SHIELD, 1));
     }
 
     private Kits() {}
@@ -181,13 +175,6 @@ public final class Kits {
         // Bukkit wants boots first
         ItemStack[] out = new ItemStack[4];
         for (int i = 0; i < 4; i++) out[3 - i] = new ItemStack(kit.armor[i], 1);
-        if (kit == KITS.get("Pot")) {
-            for (ItemStack piece : out) {
-                piece.addEnchantment(org.bukkit.enchantments.Enchantment.PROTECTION, 4);
-                piece.addEnchantment(org.bukkit.enchantments.Enchantment.UNBREAKING, 3);
-            }
-            out[0].addEnchantment(org.bukkit.enchantments.Enchantment.FEATHER_FALLING, 4);
-        }
         return out;
     }
 }

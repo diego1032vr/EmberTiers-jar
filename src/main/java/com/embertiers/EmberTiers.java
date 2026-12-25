@@ -68,6 +68,13 @@ public class EmberTiers extends JavaPlugin implements Listener, CommandExecutor 
         data = YamlConfiguration.loadConfiguration(dataFile);
         duels = new DuelManager(this);
         lobby = new LobbyManager(this, duels);
+        for (String cmd : new String[]{"spawn", "queue"}) {
+            getCommand(cmd).setExecutor(lobby);
+        }
+        getCommand("queue").setTabCompleter((sender, command, alias, args) ->
+            args.length == 1 ? java.util.Arrays.stream(Kits.MODES)
+              .filter(m -> m.regionMatches(true, 0, args[0], 0, args[0].length())).toList()
+              : java.util.List.of());
         ScoreboardManager board = new ScoreboardManager(this, duels);
         getServer().getPluginManager().registerEvents(board, this);
         getServer().getPluginManager().registerEvents(duels, this);
@@ -129,15 +136,6 @@ public class EmberTiers extends JavaPlugin implements Listener, CommandExecutor 
     }
 
     // ---------------- per-player data ----------------
-    int choice(UUID id, String key) {
-        return data.getInt(id + ".settings." + key, 0);
-    }
-
-    void choose(UUID id, String key, int value) {
-        data.set(id + ".settings." + key, value);
-        saveData();
-    }
-
     boolean setting(UUID id, String key, boolean fallback) {
         return data.getBoolean(id + ".settings." + key, fallback);
     }
