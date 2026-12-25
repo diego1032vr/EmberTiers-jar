@@ -1,0 +1,42 @@
+# Where the plugin reads tiers from (your EmberTiers website).
+api-url: "https://embertiers.1032vr.workers.dev/api/players"
+
+# How often to refresh, in seconds.
+refresh-seconds: 60
+
+# Which tier is shown next to names: "best" (highest tier overall)
+# or one gamemode, for example "Sword".
+show-mode: "best"
+
+# Players with no tier yet. Leave empty to show nothing.
+unranked-prefix: "UnRanked "
+
+# Show the tier before the name in chat and in the tab list.
+chat-prefix: true
+tab-prefix: true
+
+# Format of the prefix. %tier% = for example HT3, %mode% = gamemode.
+prefix-format: "&8[%color%%tier%&8] &r"
+
+# Message when a ranked player joins. Set to "" to keep the normal one.
+join-message: "&e%player% &7joined &8(%color%%mode% %tier%&8)"
+
+# Sidebar scoreboard (SERVER and PROFILE panels in the lobby, DUEL during a fight).
+scoreboard:
+  enabled: true
+  title: "&6&o&lEmber&f&o&lTiers &7Duels"
+  subtitle: "Duels + Season I"
+  footer: "&6embertiers.1032vr.workers.dev"
+
+# Spawn: run /duel setspawn where players should spawn. That turns the lobby on:
+# everyone gets the hotbar menu (Queue Duels, Create Party, My Tiers, Kit Editor,
+# Settings, Spawn) and is protected from damage and building (creative is exempt).
+lobby:
+  enabled: false
+  spawn: {world: "", x: 0.0, y: 64.0, z: 0.0, yaw: 0.0, pitch: 0.0}
+
+# Duel arenas. Stand at each fighter spot and run /duel setarena 1 and /duel setarena 2.
+# For a second arena: /duel setarena 1 2 and /duel setarena 2 2, and so on up to 8.
+# These values are filled in by those commands.
+duel:
+  arenas: {}

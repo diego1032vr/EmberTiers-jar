@@ -1,0 +1,42 @@
+name: EmberTiers
+version: 1.0.0
+main: com.embertiers.EmberTiers
+api-version: "1.21"
+description: Shows EmberTiers PvP tiers in game
+softdepend: [PlaceholderAPI]
+commands:
+  staffmode:
+    description: Switch between your staff and regular inventories
+    usage: /staffmode
+  setting:
+    description: Customize your EmberTiers preferences
+    usage: /setting
+    aliases: [settings]
+  spawn:
+    description: Leave matchmaking and return to the EmberTiers lobby
+    usage: /spawn
+  queue:
+    description: Open Select Kit or join a duel queue
+    usage: /queue [kit]
+  tier:
+    description: Show a player's tiers
+    usage: /tier <player>
+  duel:
+    description: Challenge a player to a duel
+    usage: /duel <player> [mode] | accept | deny | leave | setspawn | setarena <1|2> [arena]
+  leavequeue:
+    description: Leave the duel queue
+    usage: /leavequeue
+  party:
+    description: Party commands
+    usage: /party <create|invite|accept|deny|leave|list|help>
+permissions:
+  embertiers.staffmode:
+    description: Switch into the staff inventory
+    default: false
+  embertiers.admin:
+    description: Set up the duel arena
+    default: op
+  embertiers.reload:
+    description: Reload tiers from the website
+    default: op
