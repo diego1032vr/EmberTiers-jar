@@ -5,6 +5,13 @@ api-version: "1.21"
 description: Shows EmberTiers PvP tiers in game
 softdepend: [PlaceholderAPI]
 commands:
+  staffmode:
+    description: Switch between your staff and regular inventories
+    usage: /staffmode
+  setting:
+    description: Customize your EmberTiers preferences
+    usage: /setting
+    aliases: [settings]
   spawn:
     description: Leave matchmaking and return to the EmberTiers lobby
     usage: /spawn
@@ -22,8 +29,11 @@ commands:
     usage: /leavequeue
   party:
     description: Party commands
-    usage: /party <create|invite|accept|leave|list>
+    usage: /party <create|invite|accept|deny|leave|list|help>
 permissions:
+  embertiers.staffmode:
+    description: Switch into the staff inventory
+    default: false
   embertiers.admin:
     description: Set up the duel arena
     default: op
