@@ -59,8 +59,8 @@ public class DuelManager implements Listener, CommandExecutor {
 
     // ---------------- queue ----------------
     public void joinQueue(Player player, String mode) {
-        if (duels.containsKey(player.getUniqueId())) {
-            player.sendMessage(ChatColor.RED + "You're in a duel.");
+        if (plugin.staffMode.active(player) || busy(player)) {
+            player.sendMessage(ChatColor.RED + "Exit staff mode or finish your duel first.");
             return;
         }
         leaveQueue(player, false);
@@ -131,6 +131,10 @@ public class DuelManager implements Listener, CommandExecutor {
 
     public boolean inDuel(UUID id) {
         return duels.containsKey(id);
+    }
+
+    boolean busy(Player p) {
+        return inDuel(p.getUniqueId()) || back.containsKey(p.getUniqueId());
     }
 
     private void matchmake() {
@@ -299,6 +303,11 @@ public class DuelManager implements Listener, CommandExecutor {
 
     /** Sends the challenge. mode == null means everyone fights with their own gear. */
     public void sendRequest(Player player, Player target, String mode) {
+        if (plugin.staffMode.active(player) || plugin.staffMode.active(target)
+                || !plugin.setting(target.getUniqueId(), "requests", true)) {
+            player.sendMessage(ChatColor.RED + "Duel requests are unavailable.");
+            return;
+        }
         if (duels.containsKey(player.getUniqueId()) || duels.containsKey(target.getUniqueId())) {
             player.sendMessage(ChatColor.RED + "One of you is already in a duel.");
             return;
@@ -320,6 +329,11 @@ public class DuelManager implements Listener, CommandExecutor {
 
     // ---------------- running a duel ----------------
     private void begin(Player a, Player b, String mode, String arena) {
+        if (plugin.staffMode.active(a) || plugin.staffMode.active(b) || busy(a) || busy(b)) {
+            a.sendMessage(ChatColor.RED + "A player is busy or in staff mode.");
+            b.sendMessage(ChatColor.RED + "A player is busy or in staff mode.");
+            return;
+        }
         Location one = spawn(arena, 1);
         Location two = spawn(arena, 2);
         if (one == null || two == null) {
@@ -398,7 +412,11 @@ public class DuelManager implements Listener, CommandExecutor {
             plugin.recordLoss(loserId);
         }
         if (winner != null && loser != null) {
-            Bukkit.broadcastMessage(c("&6" + winner.getName() + " &7won a duel against &6" + loser.getName() + "&7."));
+            String notice = c("&6" + winner.getName() + " &7won a duel against &6" + loser.getName() + "&7.");
+            for (Player viewer : Bukkit.getOnlinePlayers()) {
+                if (viewer.equals(winner) || viewer.equals(loser) || plugin.setting(viewer.getUniqueId(), "results", true))
+                    viewer.sendMessage(notice);
+            }
         }
         if (winner != null) {
             final UUID id = winner.getUniqueId();

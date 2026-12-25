@@ -58,6 +58,7 @@ public class EmberTiers extends JavaPlugin implements Listener, CommandExecutor 
     private YamlConfiguration data;
     DuelManager duels;
     LobbyManager lobby;
+    StaffMode staffMode;
 
     @Override
     public void onEnable() {
@@ -67,8 +68,14 @@ public class EmberTiers extends JavaPlugin implements Listener, CommandExecutor 
         dataFile = new File(getDataFolder(), "players.yml");
         data = YamlConfiguration.loadConfiguration(dataFile);
         duels = new DuelManager(this);
+        staffMode = new StaffMode(this);
+        getServer().getPluginManager().registerEvents(staffMode, this);
+        getCommand("staffmode").setExecutor(staffMode);
+        for (String name : new String[]{"setting", "staffmode"})
+            getCommand(name).setTabCompleter((sender, command, alias, args) -> java.util.List.of());
         lobby = new LobbyManager(this, duels);
-        for (String cmd : new String[]{"spawn", "queue"}) {
+        getCommand("party").setTabCompleter(lobby::partySuggestions);
+        for (String cmd : new String[]{"spawn", "queue", "setting"}) {
             getCommand(cmd).setExecutor(lobby);
         }
         getCommand("queue").setTabCompleter((sender, command, alias, args) ->
@@ -249,9 +256,16 @@ public class EmberTiers extends JavaPlugin implements Listener, CommandExecutor 
                 .replace("%mode%", shown[0]));
     }
 
-    private void updateTab(Player player) {
+    @Override
+    public void onDisable() {
+        if (staffMode != null)
+            for (Player p : getServer().getOnlinePlayers()) staffMode.onShutdown(p);
+    }
+
+    void updateTab(Player player) {
         if (!getConfig().getBoolean("tab-prefix", true)) return;
-        player.setPlayerListName(prefixFor(player.getName()) + player.getName());
+        player.setPlayerListName(setting(player.getUniqueId(), "tab", true)
+                ? prefixFor(player.getName()) + player.getName() : null);
     }
 
     // ---------------- events ----------------

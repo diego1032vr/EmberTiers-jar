@@ -74,7 +74,7 @@ public final class Kits {
         }
     }
 
-    public static final String[] MODES = {"Sword", "Axe", "Mace", "UHC", "NethOP", "Pot", "SMP", "Vanilla", "NoShield", "AxeOnly"};
+    public static final String[] MODES = {"Sword", "Axe", "Mace", "UHC", "NethOP", "Pot", "SMP", "Vanilla", "NoShield"};
 
     private static final Map<String, Kit> KITS = new HashMap<>();
 
@@ -162,7 +162,6 @@ public final class Kits {
                 .off(Material.TOTEM_OF_UNDYING, 1);
         KITS.put("Mace", mace);
         KITS.put("NoShield", new Kit(Material.IRON_SWORD, diamond()).add(Material.DIAMOND_SWORD, 1));
-        KITS.put("AxeOnly", new Kit(Material.IRON_AXE, diamond()).add(Material.DIAMOND_AXE, 1).off(Material.SHIELD, 1));
     }
 
     private Kits() {}

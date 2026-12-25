@@ -52,7 +52,7 @@ public class LobbyManager implements Listener, CommandExecutor {
     private static final String SPAWN_ITEM = "&a&lSpawn";
     private static final String LEAVE_ITEM = "&c&lLeave Queue";
 
-    private static final int[] MODE_SLOTS = {10, 11, 12, 13, 14, 15, 16, 22, 30, 32};
+    private static final int[] MODE_SLOTS = {10, 11, 12, 13, 14, 15, 16, 22, 31};
 
     /** Marks our own menus. */
     static final class Menu implements InventoryHolder {
@@ -164,6 +164,7 @@ public class LobbyManager implements Listener, CommandExecutor {
         if (event.getHand() != EquipmentSlot.HAND) return;
         if (event.getAction() != Action.RIGHT_CLICK_AIR && event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
         Player p = event.getPlayer();
+        if (plugin.staffMode.active(p)) return;
         ItemStack held = event.getItem();
         if (held == null) return;
         if (named(held, QUEUE_ITEM)) {
@@ -216,8 +217,8 @@ public class LobbyManager implements Listener, CommandExecutor {
     }
 
     private void openQueue(Player p, boolean subtiers) {
-        if (duels.inDuel(p.getUniqueId())) {
-            p.sendMessage(c("&cFinish your duel before joining a queue."));
+        if (duels.busy(p) || plugin.staffMode.active(p)) {
+            p.sendMessage(c("&cFinish your duel or exit staff mode first."));
             return;
         }
         Menu menu = new Menu("queue");
@@ -258,15 +259,25 @@ public class LobbyManager implements Listener, CommandExecutor {
         p.openInventory(inv);
     }
 
+    private record Toggle(int slot, String key, String title, String hint, Material icon) {}
+    private static final List<Toggle> OPTIONS = List.of(
+        new Toggle(11, "requests", "Duel requests", "Allow direct challenges", Material.DIAMOND_SWORD),
+        new Toggle(13, "party", "Party invites", "Allow party invitations", Material.GOAT_HORN),
+        new Toggle(15, "results", "Duel announcements", "See other players' results", Material.PAPER),
+        new Toggle(20, "chat", "Chat tier", "Show your tier on your messages", Material.NAME_TAG),
+        new Toggle(22, "tab", "Tab tier", "Show your tier in the player list", Material.PLAYER_HEAD),
+        new Toggle(24, "sidebar", "Scoreboard", "Display the EmberTiers sidebar", Material.MAP)
+    );
+
     private void openSettings(Player p) {
         Menu menu = new Menu("settings");
-        Inventory inv = frame(menu, 3, "&7Settings");
-        boolean req = plugin.setting(p.getUniqueId(), "requests", true);
-        boolean chat = plugin.setting(p.getUniqueId(), "chat", true);
-        inv.setItem(11, item(req ? Material.LIME_DYE : Material.GRAY_DYE, "&eDuel requests: " + (req ? "&aOn" : "&cOff"),
-                "&7Let other players challenge you", "&7Click to switch"));
-        inv.setItem(15, item(chat ? Material.LIME_DYE : Material.GRAY_DYE, "&eTier in chat: " + (chat ? "&aOn" : "&cOff"),
-                "&7Show your tier before your name", "&7Click to switch"));
+        Inventory inv = frame(menu, 4, "&6EmberTiers &8• Settings");
+        for (Toggle opt : OPTIONS) {
+            boolean on = plugin.setting(p.getUniqueId(), opt.key(), true);
+            inv.setItem(opt.slot(), item(opt.icon(), "&f" + opt.title() + (on ? " &aON" : " &cOFF"),
+                    "&7" + opt.hint(), "", on ? "&eClick to turn off" : "&eClick to turn on"));
+        }
+        inv.setItem(31, item(Material.BARRIER, "&cClose", "&7Preferences save automatically"));
         p.openInventory(inv);
     }
 
@@ -291,7 +302,7 @@ public class LobbyManager implements Listener, CommandExecutor {
         Player p = (Player) event.getWhoClicked();
         InventoryHolder holder = event.getView().getTopInventory().getHolder();
         if (!(holder instanceof Menu)) {
-            if (protectedPlayer(p)) event.setCancelled(true);   // lobby hotbar can't be moved around
+            if (protectedPlayer(p) && !plugin.staffMode.active(p)) event.setCancelled(true);   // lobby hotbar can't be moved around
             return;
         }
         Menu menu = (Menu) holder;
@@ -344,9 +355,20 @@ public class LobbyManager implements Listener, CommandExecutor {
             }
             duels.sendRequest(p, target, mode);
         } else if (menu.type.equals("settings")) {
-            if (slot == 11) plugin.setSetting(p.getUniqueId(), "requests", !plugin.setting(p.getUniqueId(), "requests", true));
-            if (slot == 15) plugin.setSetting(p.getUniqueId(), "chat", !plugin.setting(p.getUniqueId(), "chat", true));
-            if (slot == 11 || slot == 15) openSettings(p);
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (!p.isOnline() || p.getOpenInventory().getTopInventory().getHolder() != menu) return;
+                if (slot == 31) { p.closeInventory(); return; }
+                for (Toggle opt : OPTIONS) {
+                    if (slot != opt.slot()) continue;
+                    UUID id = p.getUniqueId();
+                    boolean next = !plugin.setting(id, opt.key(), true);
+                    plugin.setSetting(id, opt.key(), next);
+                    if (opt.key().equals("tab")) plugin.updateTab(p);
+                    if (opt.key().equals("party") && !next) partyInvites.remove(id);
+                    openSettings(p);
+                    return;
+                }
+            });
         }
     }
 
@@ -409,6 +431,7 @@ public class LobbyManager implements Listener, CommandExecutor {
 
     @EventHandler
     public void onSwap(PlayerSwapHandItemsEvent event) {
+        if (plugin.staffMode.active(event.getPlayer())) return;
         if (protectedPlayer(event.getPlayer())) event.setCancelled(true);
     }
 
@@ -424,19 +447,49 @@ public class LobbyManager implements Listener, CommandExecutor {
 
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
-        if (!enabled()) return;
         final Player p = event.getPlayer();
+        if (plugin.staffMode.recoverOnJoin(p)) return;
+        if (!enabled()) return;
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            if (p.isOnline()) sendToLobby(p);
+            if (p.isOnline() && !plugin.staffMode.active(p) && !duels.busy(p)) {
+                sendToLobby(p);
+                if (duels.isQueued(p.getUniqueId())) showLeaveItem(p);
+            }
         }, 5L);
     }
 
     // ---------------- parties ----------------
+    List<String> partySuggestions(CommandSender sender, Command cmd, String alias, String[] args) {
+        if (args.length == 1)
+            return List.of("create", "invite", "accept", "deny", "leave", "list", "help").stream()
+                    .filter(sub -> sub.regionMatches(true, 0, args[0], 0, args[0].length())).toList();
+        if (args.length == 2 && args[0].equalsIgnoreCase("invite") && sender instanceof Player p)
+            return Bukkit.getOnlinePlayers().stream()
+                    .filter(t -> !t.equals(p) && p.canSee(t) && !parties.containsKey(t.getUniqueId()))
+                    .map(Player::getName)
+                    .filter(n -> n.regionMatches(true, 0, args[1], 0, args[1].length())).sorted().toList();
+        return List.of();
+    }
+
+    private void partyHelp(Player p) {
+        p.sendMessage(c("&6EmberTiers &8• &fParty"));
+        p.sendMessage(c("&e/party create &7• &e/party invite <player>"));
+        p.sendMessage(c("&e/party accept &7• &e/party deny &7• &e/party list &7• &e/party leave"));
+    }
+
+    @EventHandler
+    public void onPartyQuit(org.bukkit.event.player.PlayerQuitEvent event) {
+        Player p = event.getPlayer();
+        partyInvites.remove(p.getUniqueId());
+        if (parties.containsKey(p.getUniqueId())) leaveParty(p);
+    }
+
     private void createParty(Player p) {
         if (parties.containsKey(p.getUniqueId())) {
             p.sendMessage(c("&7You're already in a party. /party list, /party invite <player>, /party leave"));
             return;
         }
+        partyInvites.remove(p.getUniqueId());
         Party party = new Party();
         party.leader = p.getUniqueId();
         party.members.add(p.getUniqueId());
@@ -452,6 +505,7 @@ public class LobbyManager implements Listener, CommandExecutor {
         }
         party.members.remove(p.getUniqueId());
         if (party.leader.equals(p.getUniqueId())) {
+            partyInvites.values().removeIf(party.leader::equals);
             // the party ends when the leader leaves
             for (UUID id : party.members) {
                 parties.remove(id);
@@ -471,6 +525,10 @@ public class LobbyManager implements Listener, CommandExecutor {
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (!(sender instanceof Player)) return true;
         Player p = (Player) sender;
+        if (command.getName().equalsIgnoreCase("setting")) {
+            openSettings(p);
+            return true;
+        }
         if (command.getName().equalsIgnoreCase("spawn")) {
             if (duels.inDuel(p.getUniqueId())) p.sendMessage(c("&cFinish your duel first."));
             else if (!enabled() || spawn() == null) p.sendMessage(c("&cSpawn has not been set."));
@@ -494,7 +552,11 @@ public class LobbyManager implements Listener, CommandExecutor {
             p.sendMessage(c("&e/queue &7" + String.join(", ", Kits.MODES)));
             return true;
         }
-        String sub = args.length == 0 ? "list" : args[0].toLowerCase();
+        if (args.length == 0) {
+            partyHelp(p);
+            if (!parties.containsKey(p.getUniqueId())) return true;
+        }
+        String sub = args.length == 0 ? "list" : args[0].toLowerCase(java.util.Locale.ROOT);
         switch (sub) {
             case "create":
                 createParty(p);
@@ -508,9 +570,13 @@ public class LobbyManager implements Listener, CommandExecutor {
                     p.sendMessage(ChatColor.RED + "Create a party first (and only the leader can invite).");
                     return true;
                 }
-                Player target = args.length > 1 ? Bukkit.getPlayer(args[1]) : null;
-                if (target == null || target.equals(p)) {
+                Player target = args.length == 2 ? Bukkit.getPlayerExact(args[1]) : null;
+                if (target == null || target.equals(p) || !p.canSee(target)) {
                     p.sendMessage(ChatColor.RED + "Use /party invite <online player>.");
+                    return true;
+                }
+                if (parties.containsKey(target.getUniqueId()) || !plugin.setting(target.getUniqueId(), "party", true)) {
+                    p.sendMessage(c("&cThat player is unavailable for party invites."));
                     return true;
                 }
                 partyInvites.put(target.getUniqueId(), p.getUniqueId());
@@ -518,6 +584,9 @@ public class LobbyManager implements Listener, CommandExecutor {
                 target.sendMessage(c("&e" + p.getName() + " &dinvited you to a party. Type &a/party accept&d."));
                 return true;
             }
+            case "deny":
+                p.sendMessage(c(partyInvites.remove(p.getUniqueId()) == null ? "&7No pending invite." : "&7Invite declined."));
+                return true;
             case "accept": {
                 UUID leaderId = partyInvites.remove(p.getUniqueId());
                 Party party = leaderId == null ? null : parties.get(leaderId);
@@ -525,7 +594,10 @@ public class LobbyManager implements Listener, CommandExecutor {
                     p.sendMessage(ChatColor.RED + "You have no party invite.");
                     return true;
                 }
-                leaveParty(p);
+                if (parties.containsKey(p.getUniqueId()) || !leaderId.equals(party.leader)) {
+                    p.sendMessage(c("&cCannot join this party. Check /party list."));
+                    return true;
+                }
                 party.members.add(p.getUniqueId());
                 parties.put(p.getUniqueId(), party);
                 for (UUID id : party.members) {
@@ -534,7 +606,10 @@ public class LobbyManager implements Listener, CommandExecutor {
                 }
                 return true;
             }
-            default: {
+            default:
+                partyHelp(p);
+                return true;
+            case "list": {
                 Party party = parties.get(p.getUniqueId());
                 if (party == null) {
                     p.sendMessage(c("&7You aren't in a party. Use &e/party create&7."));

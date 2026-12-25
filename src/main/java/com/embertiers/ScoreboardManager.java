@@ -83,6 +83,11 @@ public class ScoreboardManager implements Listener {
 
     private void update(Player p) {
         Scoreboard board = boards.get(p.getUniqueId());
+        if (!plugin.setting(p.getUniqueId(), "sidebar", true)) {
+            if (board != null && p.getScoreboard() == board)
+                p.setScoreboard(Bukkit.getScoreboardManager().getMainScoreboard());
+            return;
+        }
         if (board == null) {
             board = Bukkit.getScoreboardManager().getNewScoreboard();
             boards.put(p.getUniqueId(), board);
